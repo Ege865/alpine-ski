@@ -23,6 +23,8 @@ export interface BoxCollider {
   hz: number
   rot: number
   top: number
+  /** safety net: catches the skier (absorbs the normal speed) instead of bouncing them off */
+  net?: boolean
 }
 export type Collider = CircleCollider | BoxCollider
 

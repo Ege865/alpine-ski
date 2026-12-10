@@ -8,6 +8,7 @@ import { WorldClock, Sky, EnvironmentMap, Lighting } from '../environment/Enviro
 import { DistantMountains } from '../environment/DistantMountains'
 import { Terrain } from '../world/Terrain'
 import { Features } from '../world/Features'
+import { PisteFurniture } from '../world/PisteFurniture'
 import { FarTerrain } from '../world/FarTerrain'
 import { Forest } from '../world/Forest'
 import { Rocks } from '../world/Rocks'
@@ -65,6 +66,7 @@ export function GameScene() {
       <Lighting />
       <Terrain />
       <Features />
+      <PisteFurniture />
       <FarTerrain />
       <DistantMountains />
       <Forest />

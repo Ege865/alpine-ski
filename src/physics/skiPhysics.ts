@@ -437,6 +437,16 @@ export class SkierBody {
     this.pos.x += nx * pen
     this.pos.z += nz * pen
     const vn = this.vel.x * nx + this.vel.z * nz
+    if (vn < 0 && col.kind === 'box' && col.net) {
+      // a B-net gives: the normal speed is absorbed, the skier slides along the net
+      const impact = -vn
+      this.vel.x -= nx * vn
+      this.vel.z -= nz * vn
+      this.vel.multiplyScalar(impact > 3 ? 0.6 : 0.9)
+      this.onCollide(impact * 0.5)
+      if (impact > 9 && this.mode !== 'fallen') this.fall('Güvenlik ağı')
+      return
+    }
     if (vn < 0) {
       const impact = -vn
       this.vel.x -= nx * vn * 1.25

@@ -41,6 +41,9 @@ export interface Course {
   length: number
 }
 
+/** pistes that carry a race course (netted along their full length) */
+export const RACE_PISTES = [3, 5, 4, 6]
+
 const COURSE_DEFS: { id: string; name: string; discipline: Discipline; piste: number; from?: number; to?: number }[] = [
   { id: 'panorama-gs', name: 'Panorama Dev Slalom', discipline: 'GS', piste: 3 },
   { id: 'kuzey-sl', name: 'Kuzey Duvarı Slalomu', discipline: 'SL', piste: 5 },
