@@ -12,6 +12,7 @@ import * as THREE from 'three'
 import { getWorld } from '../world/World'
 import { PISTES, type PisteDef, type Difficulty } from '../world/layout'
 import { resample } from '../world/worldgen'
+import { PARK_PISTE } from '../world/features'
 import { SkierModel, type SkierLook } from '../player/SkierModel'
 import { defaultPose, type SkierPose } from '../player/pose'
 import { focus } from '../game/runtime'
@@ -86,7 +87,7 @@ export function NpcSkiers() {
 
   const sim = useMemo(() => {
     // the snowpark run (kickers) is left to the player: NPCs only cruise the other pistes
-    const tracks: Track[] = PISTES.filter((p) => p.id !== 10).map((piste) => {
+    const tracks: Track[] = PISTES.filter((p) => p.id !== PARK_PISTE).map((piste) => {
       const pts = resample(piste.points, 4)
       const cum = [0]
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))

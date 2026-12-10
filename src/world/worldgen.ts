@@ -115,6 +115,8 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
   const surface = new Uint8Array(SN * SN * 4)
   const pisteId = new Uint8Array(SN * SN)
   const carveW = new Float32Array(SN * SN)
+  // signed distance to the nearest piste edge (negative inside a piste), for the shoulder pass
+  const edgeD = new Float32Array(SN * SN).fill(1e9)
   const hAtCur = (x: number, z: number) => sampleBilinear(heights, N, GRID_RES, x, z)
 
   PISTES.forEach((piste, pi) => {
@@ -127,16 +129,17 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
     const half = piste.width / 2
     const margin = 14 + piste.terrace * 22
     const R = half + margin
+    const RD = half + SHOULDER_BAND + 4 // rasterise further out for the edge distance
 
     // local window on the surface grid
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
     for (const p of pts) {
       minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1])
     }
-    const si0 = Math.max(0, Math.floor((minX - R + WORLD_HALF) / SURF_RES) - 1)
-    const si1 = Math.min(SN - 1, Math.ceil((maxX + R + WORLD_HALF) / SURF_RES) + 1)
-    const sj0 = Math.max(0, Math.floor((minZ - R + WORLD_HALF) / SURF_RES) - 1)
-    const sj1 = Math.min(SN - 1, Math.ceil((maxZ + R + WORLD_HALF) / SURF_RES) + 1)
+    const si0 = Math.max(0, Math.floor((minX - RD + WORLD_HALF) / SURF_RES) - 1)
+    const si1 = Math.min(SN - 1, Math.ceil((maxX + RD + WORLD_HALF) / SURF_RES) + 1)
+    const sj0 = Math.max(0, Math.floor((minZ - RD + WORLD_HALF) / SURF_RES) - 1)
+    const sj1 = Math.min(SN - 1, Math.ceil((maxZ + RD + WORLD_HALF) / SURF_RES) + 1)
     const LW = si1 - si0 + 1, LH = sj1 - sj0 + 1
     const lD = new Float32Array(LW * LH).fill(1e9)
     const lFade = new Float32Array(LW * LH)
@@ -151,10 +154,10 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
       const dx = bx - ax, dz = bz - az
       const len2 = dx * dx + dz * dz || 1
       const ang = Math.atan2(dz, dx)
-      const i0 = Math.max(si0, Math.floor((Math.min(ax, bx) - R + WORLD_HALF) / SURF_RES))
-      const i1 = Math.min(si1, Math.ceil((Math.max(ax, bx) + R + WORLD_HALF) / SURF_RES))
-      const j0 = Math.max(sj0, Math.floor((Math.min(az, bz) - R + WORLD_HALF) / SURF_RES))
-      const j1 = Math.min(sj1, Math.ceil((Math.max(az, bz) + R + WORLD_HALF) / SURF_RES))
+      const i0 = Math.max(si0, Math.floor((Math.min(ax, bx) - RD + WORLD_HALF) / SURF_RES))
+      const i1 = Math.min(si1, Math.ceil((Math.max(ax, bx) + RD + WORLD_HALF) / SURF_RES))
+      const j0 = Math.max(sj0, Math.floor((Math.min(az, bz) - RD + WORLD_HALF) / SURF_RES))
+      const j1 = Math.min(sj1, Math.ceil((Math.max(az, bz) + RD + WORLD_HALF) / SURF_RES))
       for (let j = j0; j <= j1; j++) {
         const z = -WORLD_HALF + j * SURF_RES
         for (let i = i0; i <= i1; i++) {
@@ -162,7 +165,7 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
           let t = ((x - ax) * dx + (z - az) * dz) / len2
           t = t < 0 ? 0 : t > 1 ? 1 : t
           const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t))
-          if (d > R) continue
+          if (d > RD) continue
           const li = (j - sj0) * LW + (i - si0)
           if (d < lD[li]) {
             lD[li] = d
@@ -180,8 +183,11 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
       for (let i = si0; i <= si1; i++) {
         const li = (j - sj0) * LW + (i - si0)
         const d = lD[li]
-        if (d > R) continue
+        if (d > RD) continue
         const gi = j * SN + i
+        // the last metres of a piste that merges into another one are not an edge
+        if (lFade[li] > 0.5) edgeD[gi] = Math.min(edgeD[gi], d - half)
+        if (d > R) continue
         const groomed = smoothstep(half + 2.5, half - 2.5, d)
         carveW[gi] = Math.max(carveW[gi], smoothstep(R, half * 0.8, d))
         const g8 = Math.round(groomed * 255)
@@ -229,6 +235,61 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
     }
     progress(0.42 + 0.24 * ((pi + 1) / PISTES.length), 'Pistler hazırlanıyor')
   })
+
+  // ---------------------------------------------------------------------------------------------
+  // 3b) Piste shoulders: beside a run the ground may not fall away (or rise) steeper than a snow
+  //     slope can stand, so a piste never ends at a sheer drop. Fill below the edge rests at ~36°,
+  //     relaxing towards natural rock steepness at the outer edge of the band (banks above a run
+  //     are left alone: they are walls, not drops). Piste surfaces themselves are fixed sources.
+  progress(0.66, 'Pist kenarları düzenleniyor')
+  {
+    const D = Math.SQRT2 * GRID_RES
+    const tLo = Math.tan((36 * Math.PI) / 180), tLoFar = Math.tan((64 * Math.PI) / 180)
+    const k = SURF_RES / GRID_RES
+    const tanFill = new Float32Array(N * N) // 0 = untouched
+    const ed2 = new Float32Array(N * N).fill(1e9) // edge distance on the 2 m grid (bilinear)
+    let i0 = N, i1 = 0, j0 = N, j1 = 0
+    for (let j = 1; j < N - 1; j++) {
+      const sj = Math.min(SN - 2, Math.floor(j / k)), fz = j / k - sj
+      for (let i = 1; i < N - 1; i++) {
+        const si = Math.min(SN - 2, Math.floor(i / k)), fx = i / k - si
+        const q = sj * SN + si
+        const a = edgeD[q], b = edgeD[q + 1], c = edgeD[q + SN], d = edgeD[q + SN + 1]
+        if (Math.max(a, b, c, d) > 1e8) {
+          if (Math.min(a, b, c, d) < -1) ed2[j * N + i] = -1 // inside a piste next to an unrasterised texel
+          continue
+        }
+        const ed = (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz
+        ed2[j * N + i] = ed
+        if (ed <= 0.5 || ed > SHOULDER_BAND) continue
+        tanFill[j * N + i] = lerp(tLo, tLoFar, smoothstep(SHOULDER_BAND * 0.45, SHOULDER_BAND, ed))
+        i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j)
+      }
+    }
+    const NB = [[-1, -1, D], [0, -1, GRID_RES], [1, -1, D], [-1, 0, GRID_RES], [1, 0, GRID_RES], [-1, 1, D], [0, 1, GRID_RES], [1, 1, D]]
+    // constraints only flow outwards from the piste edge (from cells closer to a piste), so natural
+    // cliffs beyond the band never cascade back towards the run
+    const relax = (i: number, j: number) => {
+      const idx = j * N + i
+      const tf = tanFill[idx]
+      if (tf === 0) return
+      const me = ed2[idx]
+      let h = heights[idx]
+      for (let q = 0; q < 8; q++) {
+        const n = (j + NB[q][1]) * N + i + NB[q][0]
+        if (ed2[n] >= me - 0.3) continue
+        const lo = heights[n] - tf * NB[q][2]
+        if (h < lo) h = lo
+      }
+      heights[idx] = h
+    }
+    for (let it = 0; it < 3; it++) {
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) relax(i, j)
+      for (let j = j1; j >= j0; j--) for (let i = i1; i >= i0; i--) relax(i, j)
+      for (let j = j0; j <= j1; j++) for (let i = i1; i >= i0; i--) relax(i, j)
+      for (let j = j1; j >= j0; j--) for (let i = i0; i <= i1; i++) relax(i, j)
+    }
+  }
 
   // ---------------------------------------------------------------------------------------------
   // 4) Vegetation and rocks
@@ -451,6 +512,12 @@ function boxBlurRect(src: Float32Array, n: number, m: number, r: number, passes:
   return a
 }
 
+/** width of the slope-limited shoulder beside every piste (m) */
+const SHOULDER_BAND = 42
+/** maximum earthworks along a piste centreline (m) */
+const MAX_FILL = 5
+const MAX_CUT = 12
+
 const MAX_GRADE: Record<string, number> = {
   green: Math.tan((13 * Math.PI) / 180),
   blue: Math.tan((20 * Math.PI) / 180),
@@ -470,9 +537,21 @@ function gradeProfile(h0: number[], pts: [number, number][], maxGrade: number): 
   const total = S[n - 1]
   const hs = h0[0], he = h0[n - 1]
   let h = movingAverage(h0, 5)
+  // real piste works move a few metres of snow and soil, never build 100 m causeways: whatever the
+  // grade target asks for, the profile stays within this band around the (smoothed) natural one.
+  // Fill is limited harder than cut – an embankment leaves a drop beside the run, a cut a bank.
+  const base = movingAverage(h0, 6)
+  const band = (v: number[]) => {
+    for (let k = 1; k < n - 1; k++) v[k] = clamp(v[k], base[k] - MAX_CUT, base[k] + MAX_FILL)
+    v[0] = hs
+    v[n - 1] = he
+    return v
+  }
   if ((hs - he) / total > maxGrade * 0.98 || hs - he < minGrade * total) {
-    // infeasible – use the constant-grade line between the ends
-    return S.map((s) => lerp(hs, he, s / total))
+    // infeasible – start from the constant-grade line between the ends
+    let v = band(S.map((s) => lerp(hs, he, s / total)))
+    for (let i = 0; i < 2; i++) v = band(movingAverage(v, 3))
+    return v
   }
   const clampEnv = () => {
     for (let k = 0; k < n; k++) {
@@ -496,6 +575,7 @@ function gradeProfile(h0: number[], pts: [number, number][], maxGrade: number): 
     h[n - 1] = he
     clampEnv()
   }
+  for (let i = 0; i < 3; i++) h = band(movingAverage(band(h), 3))
   return h
 }
 

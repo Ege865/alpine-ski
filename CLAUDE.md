@@ -57,7 +57,7 @@ Dev tutamaçları için `window.__game` (race, ghost, store, telemetry…) ve `w
   `SkierModel.ts` (skinned kayakçı, `override` ile ragdoll karışımı).
 - `src/race/` — `courses.ts`, `raceRuntime.ts`, `ghost.ts` (15 Hz kayıt, localStorage `alpenglow.ghost.v1`),
   `GhostSkier.tsx`.
-- `src/npc/NpcSkiers.tsx` — 16 NPC (snowpark pisti 10 hariç).
+- `src/npc/NpcSkiers.tsx` — 16 NPC (snowpark pisti hariç, `PARK_PISTE` = 1 Çam Yolu).
 
 ## Kronoloji (kullanıcının istekleri)
 

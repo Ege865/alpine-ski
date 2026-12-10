@@ -5,6 +5,7 @@ import { telemetry } from '../game/runtime'
 import { getMapBase, drawMapLabels, worldToMap, MAP_SIZE } from './mapRender'
 import { DIFFICULTY_INFO, POIS } from '../world/layout'
 import { getWorld } from '../world/World'
+import { PARK_PISTE_NAME } from '../world/features'
 import { getCourses, startSpot, formatTime, DISCIPLINE_INFO } from '../race/courses'
 import { race } from '../race/raceRuntime'
 import { playerState } from '../player/Player'
@@ -178,7 +179,7 @@ function jumpSpots() {
   if (k0) {
     const [x, z] = F.toWorld(k0, -45, 0)
     out.push({
-      id: 'park', kind: 'kicker', name: 'Snowpark · Panorama Kuşağı',
+      id: 'park', kind: 'kicker', name: `Snowpark · ${PARK_PISTE_NAME}`,
       info: `${F.kickers.length} masa rampa (${F.kickers.map((k) => k.size).join(' · ')}), dudak ${F.kickers.map((k) => k.H.toFixed(1).replace('.', ',')).join(' / ')} m`,
       spot: { x, z, heading: Math.atan2(k0.dx, k0.dz) },
     })

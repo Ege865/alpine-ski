@@ -77,13 +77,15 @@ const DROP_FRONT_TAN = Math.tan(72 * RAD)
 const DROP_SIDE_TAN = Math.tan(60 * RAD)
 const DROP_TOP_TAN = Math.tan(9 * RAD)
 
-/** park layout: kickers on 'Panorama Kuşağı', rollers on 'Bağlantı' */
-const PARK_PISTE = 10
+/** park layout: a kicker line down the right half of 'Çam Yolu' – the widest run, on a steady
+ *  12–20° pitch (a park needs a moderate, even slope; the left half stays free for cruising) */
+export const PARK_PISTE = 1
+export const PARK_PISTE_NAME = 'Çam Yolu'
 const PARK: { s: number; size: keyof typeof KICKER_SIZES; t: number }[] = [
-  { s: 330, size: 'S', t: 7 },
-  { s: 430, size: 'M', t: -7 },
-  { s: 545, size: 'L', t: 7 },
-  { s: 680, size: 'XL', t: -6 },
+  { s: 105, size: 'S', t: -9 },
+  { s: 215, size: 'M', t: -10 },
+  { s: 325, size: 'L', t: -10 },
+  { s: 440, size: 'XL', t: -10 },
 ]
 const ROLLER_PISTE = 8
 const ROLLERS = [{ s: 385, count: 4, wave: 9, A: 0.95 }]
