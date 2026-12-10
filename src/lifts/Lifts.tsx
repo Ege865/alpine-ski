@@ -7,7 +7,8 @@ import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { carrierState, type CarrierState, type LiftRuntime } from './liftSystem'
+import { carrierState, loopPoint, bullwheelCentre, type CarrierState, type LiftRuntime } from './liftSystem'
+import { buildTerminal, signTexture, type TerminalPart } from './terminalGeometry'
 import { liftRuntime } from './liftRuntime'
 import { getWorld } from '../world/World'
 import { makePlaster, makeWoodPlanks, makeRoof } from '../world/textures'
@@ -117,7 +118,16 @@ interface Mats {
   wood: THREE.Material
   roof: THREE.Material
   cable: THREE.Material
+  shell: THREE.Material
+  tinted: THREE.Material
+  rubber: THREE.Material
+  yellow: THREE.Material
+  red: THREE.Material
+  rope: THREE.Material
 }
+
+/** brand colour of each chairlift (hood stripe and sign) */
+const LIFT_COLORS: Record<string, string> = { summit: '#c4122f', beginner: '#2f8a3c', east: '#1e5bb8' }
 
 function useMats(): Mats {
   return useMemo(() => {
@@ -137,6 +147,12 @@ function useMats(): Mats {
       wood: new THREE.MeshStandardMaterial({ map: wood.map, normalMap: wood.normalMap, roughness: 0.8 }),
       roof: new THREE.MeshStandardMaterial({ map: roof.map, normalMap: roof.normalMap, roughness: 0.8 }),
       cable: new THREE.MeshStandardMaterial({ color: '#2a2c30', metalness: 0.7, roughness: 0.45 }),
+      shell: new THREE.MeshPhysicalMaterial({ color: '#dfe3e8', metalness: 0.35, roughness: 0.32, clearcoat: 0.9, clearcoatRoughness: 0.18 }),
+      tinted: new THREE.MeshPhysicalMaterial({ color: '#16202b', metalness: 0.4, roughness: 0.08, clearcoat: 1, envMapIntensity: 1.5 }),
+      rubber: new THREE.MeshStandardMaterial({ color: '#1c1e21', roughness: 0.95 }),
+      yellow: new THREE.MeshStandardMaterial({ color: '#f2c318', roughness: 0.55 }),
+      red: new THREE.MeshStandardMaterial({ color: '#d0202a', roughness: 0.6 }),
+      rope: new THREE.MeshStandardMaterial({ color: '#2a5bd7', roughness: 0.7 }),
     }
     // scanned CC0 surfaces (Poly Haven) when available
     const c = phSet('concrete_wall_004', 1.5), w = phSet('wood_planks', 1), r = phSet('roof_slates_02', 1.2)
@@ -219,13 +235,35 @@ function tubeAlong(points: THREE.Vector3[], radius: number): THREE.BufferGeometr
   return g
 }
 
+const STATION_ROPE_H = { gondola: 6.2, chair: 5.6 }
+
+/** terminal frame: +z towards the line, up track on local −x (mirrored at the top terminal) */
+function terminalFrame(lift: LiftRuntime, si: number) {
+  const st = lift.stations[si]
+  const top = si === lift.stations.length - 1
+  const F = st.dir.clone().multiplyScalar(top ? -1 : 1)
+  const U = new THREE.Vector3(-st.dir.z, 0, st.dir.x) // up-track side (right of travel)
+  const X = U.clone().negate()
+  const m = new THREE.Matrix4().makeBasis(X, new THREE.Vector3(0, 1, 0), F).setPosition(st.pos)
+  const toWorld = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z).applyMatrix4(m)
+  return { st, top, F, U, m, toWorld }
+}
+
 function LiftStatic({ lift, mats }: { lift: LiftRuntime; mats: Mats }) {
   const world = getWorld()
-  const { cables, towersGeo, terminals } = useMemo(() => {
-    // haul rope on both sides
-    const right = lift.up.map((p, i) => p.clone().addScaledVector(lift.lateral[i], lift.offset))
-    const left = lift.up.map((p, i) => p.clone().addScaledVector(lift.lateral[i], -lift.offset))
-    const cables = mergeGeometries([tubeAlong(right, 0.028), tubeAlong(left, 0.028)])
+  const chair = lift.def.kind === 'chair'
+  const { cables, towersGeo, terminals, wheelsAt, chairTerminals } = useMemo(() => {
+    // haul rope as one closed loop: up track, round the top bullwheel, down track, round the bottom
+    const R = lift.offset
+    const ss: number[] = []
+    for (const v of lift.upS) ss.push(v)
+    for (let k = 1; k < 12; k++) { ss.push((R * k) / 12); ss.push(lift.length - (R * k) / 12) }
+    ss.sort((a, b) => a - b)
+    const loopPts: THREE.Vector3[] = []
+    for (const v of ss) loopPts.push(loopPoint(lift, v, true, new THREE.Vector3()))
+    for (let i = ss.length - 1; i >= 0; i--) loopPts.push(loopPoint(lift, ss[i], false, new THREE.Vector3()))
+    loopPts.push(loopPts[0].clone())
+    const cables = tubeAlong(loopPts, 0.028)
 
     // towers: tapered column, cross arm, sheave trains and a small service platform
     const tg: THREE.BufferGeometry[] = []
@@ -258,16 +296,47 @@ function LiftStatic({ lift, mats }: { lift: LiftRuntime; mats: Mats }) {
     }
     const towersGeo = tg.length ? mergeGeometries(tg) : new THREE.BufferGeometry()
 
-    // terminals
+    // bullwheels at both terminals
+    const wheelsAt = [false, true].map((top) => bullwheelCentre(lift, top, new THREE.Vector3()))
+
+    // gondola stations keep the timber station hall; chairlifts get detachable terminals
     const terminals = lift.stations.map((st, si) => {
       const yaw = Math.atan2(st.dir.x, st.dir.z)
       const isEnd = si === 0 || si === lift.stations.length - 1
       const big = lift.def.kind === 'gondola'
-      world.addCollider({ kind: 'box', x: st.pos.x, z: st.pos.z, hx: lift.offset + (big ? 4.5 : 1.6), hz: big ? 9 : 4.2, rot: yaw, top: st.pos.y + 12 })
-      return { pos: st.pos.clone(), yaw, isEnd, big, top: st.pos.y + (big ? 6.2 : 5.6) - st.pos.y }
+      if (big) world.addCollider({ kind: 'box', x: st.pos.x, z: st.pos.z, hx: lift.offset + 4.5, hz: 9, rot: yaw, top: st.pos.y + 12 })
+      return { pos: st.pos.clone(), yaw, isEnd, big, top: STATION_ROPE_H[lift.def.kind] }
     })
-    return { cables, towersGeo, terminals }
-  }, [lift, world])
+
+    const chairTerminals = !chair ? [] : lift.stations.map((_st, si) => {
+      const f = terminalFrame(lift, si)
+      const geos = buildTerminal({ R, ropeH: STATION_ROPE_H.chair, bottom: !f.top })
+      // solid parts: the drive column and the operator booth
+      const col = f.toWorld(0, 0, R), booth = f.toWorld(R + 3.3, 0, R + 3.2)
+      const rot = Math.atan2(f.F.x, f.F.z)
+      world.addCollider({ kind: 'box', x: col.x, z: col.z, hx: 1.7, hz: 1.7, rot, top: f.st.pos.y + 12 })
+      world.addCollider({ kind: 'box', x: booth.x, z: booth.z, hx: 1.5, hz: 1.7, rot, top: f.st.pos.y + 4 })
+      // name board on two posts beside the queue (bottom) / the unloading ramp (top)
+      const signLocal = f.top ? new THREE.Vector3(-R - 4.2, 0, R + 4.5) : new THREE.Vector3(-R - 3.4, 0, R - 9)
+      const signPos = f.toWorld(signLocal.x, 0, signLocal.z)
+      // the board faces the people arriving: the queue behind the bottom terminal, the chairs at the top
+      const signYaw = f.top ? Math.atan2(f.F.x, f.F.z) : Math.atan2(-f.F.x, -f.F.z)
+      const color = LIFT_COLORS[lift.def.id] ?? '#c4122f'
+      const sub = f.top ? `${f.st.name} · iniş` : `${f.st.name} → ${lift.stations[lift.stations.length - 1].name}`
+      return { matrix: f.m, geos, signPos, signYaw, color, title: lift.def.name, sub }
+    })
+    return { cables, towersGeo, terminals, wheelsAt, chairTerminals }
+  }, [lift, world, chair])
+
+  const stripe = useMemo(() => new THREE.MeshPhysicalMaterial({ color: LIFT_COLORS[lift.def.id] ?? '#c4122f', roughness: 0.3, clearcoat: 0.8 }), [lift])
+  const signMats = useMemo(
+    () => chairTerminals.map((t) => new THREE.MeshStandardMaterial({ map: signTexture(t.title, t.sub, t.color), roughness: 0.6 })),
+    [chairTerminals],
+  )
+  const partMat = (p: TerminalPart): THREE.Material =>
+    p === 'concrete' ? mats.concrete : p === 'steel' ? mats.metal : p === 'darkSteel' ? mats.darkMetal : p === 'shell' ? mats.shell
+      : p === 'stripe' ? stripe : p === 'tinted' ? mats.tinted : p === 'glass' ? mats.glass : p === 'snow' ? mats.snow
+      : p === 'rubber' ? mats.rubber : p === 'yellow' ? mats.yellow : p === 'red' ? mats.red : p === 'rope' ? mats.rope : mats.wood
 
   const wheels = useRef<THREE.Group>(null)
   useFrame(() => {
@@ -284,30 +353,56 @@ function LiftStatic({ lift, mats }: { lift: LiftRuntime; mats: Mats }) {
       <mesh geometry={cables} material={mats.cable} castShadow />
       <mesh geometry={towersGeo} material={mats.metal} castShadow receiveShadow />
       <group ref={wheels}>
-        {terminals.filter((t) => t.isEnd).map((t, i) => (
-          <group key={i} position={[t.pos.x, t.pos.y + t.top, t.pos.z]}>
-            <mesh material={mats.darkMetal} castShadow>
-              <cylinderGeometry args={[lift.offset, lift.offset, 0.25, 32]} />
+        {wheelsAt.map((p, i) => (
+          <group key={i} position={p}>
+            <mesh material={mats.darkMetal} rotation={[Math.PI / 2, 0, 0]} castShadow>
+              <torusGeometry args={[lift.offset, 0.09, 8, 40]} />
             </mesh>
-            {[0, 1, 2, 3].map((k) => (
-              <mesh key={k} material={mats.metal} rotation={[0, (k * Math.PI) / 4, 0]}>
-                <boxGeometry args={[lift.offset * 2, 0.12, 0.12]} />
+            <mesh material={mats.darkMetal}>
+              <cylinderGeometry args={[0.45, 0.45, 0.5, 16]} />
+            </mesh>
+            {[0, 1, 2, 3, 4, 5].map((k) => (
+              <mesh key={k} material={mats.metal} rotation={[0, (k * Math.PI) / 6, 0]}>
+                <boxGeometry args={[lift.offset * 2, 0.1, 0.1]} />
               </mesh>
             ))}
           </group>
         ))}
       </group>
-      {terminals.map((t, i) => (
+      {terminals.filter((t) => t.big).map((t, i) => (
         <Terminal key={i} {...t} offset={lift.offset} mats={mats} />
+      ))}
+      {chairTerminals.map((t, i) => (
+        <group key={i}>
+          <group matrixAutoUpdate={false} matrix={t.matrix}>
+            {[...t.geos].map(([part, geo]) => (
+              <mesh key={part} geometry={geo} material={partMat(part)} castShadow={part !== 'glass' && part !== 'rope'} receiveShadow />
+            ))}
+          </group>
+          <group position={t.signPos} rotation={[0, t.signYaw, 0]}>
+            <mesh material={signMats[i]} position={[0, 2.55, 0.06]}>
+              <planeGeometry args={[3.6, 0.9]} />
+            </mesh>
+            <mesh material={mats.darkMetal} position={[0, 2.55, 0]} castShadow>
+              <boxGeometry args={[3.75, 1.02, 0.1]} />
+            </mesh>
+            {[-1.55, 1.55].map((x) => (
+              <mesh key={x} material={mats.darkMetal} position={[x, 1.3, 0]} castShadow>
+                <cylinderGeometry args={[0.06, 0.07, 2.6, 8]} />
+              </mesh>
+            ))}
+          </group>
+        </group>
       ))}
     </group>
   )
 }
 
-function Terminal({ pos, yaw, big, isEnd, offset, mats }: { pos: THREE.Vector3; yaw: number; big: boolean; isEnd: boolean; offset: number; mats: Mats }) {
-  const w = offset * 2 + (big ? 9 : 3.2)
-  const len = big ? 18 : (isEnd ? 8 : 6)
-  const h = big ? 6.8 : 6.2
+/** gondola station hall (timber-clad, glass front, steel roof) */
+function Terminal({ pos, yaw, big, offset, mats }: { pos: THREE.Vector3; yaw: number; big: boolean; offset: number; mats: Mats }) {
+  const w = offset * 2 + 9
+  const len = 18
+  const h = 6.8
   return (
     <group position={[pos.x, pos.y, pos.z]} rotation={[0, yaw, 0]}>
       {/* concrete platform */}
@@ -335,40 +430,7 @@ function Terminal({ pos, yaw, big, isEnd, offset, mats }: { pos: THREE.Vector3; 
             <boxGeometry args={[w - 1, 1.4, len - 2]} />
           </mesh>
         </>
-      ) : (
-        <>
-          {/* chairlift terminal: steel columns, drive housing, canopy */}
-          {[-1, 1].map((s) => (
-            <mesh key={s} material={mats.metal} position={[s * (offset + 0.9), h / 2 - 0.4, 0]} castShadow>
-              <cylinderGeometry args={[0.28, 0.35, h, 10]} />
-            </mesh>
-          ))}
-          <mesh material={mats.terminal} position={[0, h + 0.4, 0]} castShadow receiveShadow>
-            <boxGeometry args={[offset * 2 + 2.4, 1.3, len]} />
-          </mesh>
-          <mesh material={mats.cabinPaint} position={[0, h + 0.4, len / 2 + 0.02]}>
-            <boxGeometry args={[offset * 2 + 2.2, 0.5, 0.04]} />
-          </mesh>
-          <mesh material={mats.snow} position={[0, h + 1.12, 0]} castShadow>
-            <boxGeometry args={[offset * 2 + 2.3, 0.16, len - 0.2]} />
-          </mesh>
-          {/* operator hut */}
-          <group position={[offset + 4.2, 0, 0]}>
-            <mesh material={mats.wood} position={[0, 1.3, 0]} castShadow receiveShadow>
-              <boxGeometry args={[2.4, 2.6, 2.6]} />
-            </mesh>
-            <mesh material={mats.glass} position={[-1.21, 1.6, 0]}>
-              <boxGeometry args={[0.05, 1.0, 2.0]} />
-            </mesh>
-            <mesh material={mats.roof} position={[0, 2.75, 0]} castShadow>
-              <boxGeometry args={[2.9, 0.3, 3.1]} />
-            </mesh>
-            <mesh material={mats.snow} position={[0, 2.98, 0]}>
-              <boxGeometry args={[2.8, 0.18, 3.0]} />
-            </mesh>
-          </group>
-        </>
-      )}
+      ) : null}
     </group>
   )
 }

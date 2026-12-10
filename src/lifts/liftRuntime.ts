@@ -3,7 +3,7 @@
  * (approach station → queue for the next carrier → ride → unload at the chosen station).
  */
 import * as THREE from 'three'
-import { buildLifts, carrierState, carrierU, exitPoint, type CarrierState, type LiftRuntime } from './liftSystem'
+import { buildLifts, carrierState, carrierU, exitPoint, loopPoint, type CarrierState, type LiftRuntime } from './liftSystem'
 import type { World } from '../world/World'
 
 export interface BoardOption {
@@ -60,10 +60,10 @@ class LiftRuntimeManager {
     const l = opt.lift
     const st = l.stations[opt.station]
     const loop = l.length * 2
-    const boardU = opt.upward ? st.s : loop - st.s
-    const side = opt.upward ? 1 : -1
-    const lat = new THREE.Vector3(-st.dir.z, 0, st.dir.x).multiplyScalar(side * l.offset)
-    const waitPos = st.pos.clone().add(lat).addScaledVector(st.dir, opt.upward ? -2.5 : 2.5)
+    // at a terminal, carriers are picked up on the straight just ahead of the bullwheel
+    const boardS = boardingS(l, opt.station, opt.upward)
+    const boardU = opt.upward ? boardS : loop - boardS
+    const waitPos = loopPoint(l, opt.upward ? boardS - 2.5 : boardS + 2.5, opt.upward, new THREE.Vector3())
     // choose the first carrier still to arrive
     let best = 0, bd = Infinity
     for (let i = 0; i < l.carrierCount; i++) {
@@ -79,7 +79,7 @@ class LiftRuntimeManager {
       boardU,
       boardStation: opt.station,
       exitAtNext: false,
-      lastS: st.s,
+      lastS: boardS,
       seat: kind === 'gondola' ? new THREE.Vector3(0, -3.03, -0.5) : new THREE.Vector3(0.38, -4.56, 0.1),
       waitPos,
       waitHeading: Math.atan2(st.dir.x, st.dir.z) + (opt.upward ? 0 : Math.PI),
@@ -108,7 +108,7 @@ class LiftRuntimeManager {
       const d = (((r.boardU - carrierU(l, r.carrier)) % loop) + loop) % loop
       if (d < 1.5 || d > loop - 6) {
         r.phase = 'riding'
-        r.lastS = l.stations[r.boardStation].s
+        r.lastS = boardingS(l, r.boardStation, r.upward)
       } else {
         outPos.copy(r.waitPos)
         outPos.y = world.height(outPos.x, outPos.z)
@@ -141,8 +141,10 @@ class LiftRuntimeManager {
     for (let i = 0; i < l.stations.length; i++) {
       if (i === r.boardStation) continue
       const ss = l.stations[i].s
-      const crossed = r.upward ? r.lastS < ss && sNow >= ss - 0.5 : r.lastS > ss && sNow <= ss + 0.5
       const terminal = r.upward ? i === l.stations.length - 1 : i === 0
+      // unload on the straight before the bullwheel
+      const m = terminal ? l.offset + 1.5 : 0.5
+      const crossed = r.upward ? r.lastS < ss - m && sNow >= ss - m : r.lastS > ss + m && sNow <= ss + m
       if (crossed && (terminal || r.exitAtNext)) {
         return { type: 'exit', ...exitPoint(l, i, r.upward, world) }
       }
@@ -182,5 +184,13 @@ class LiftRuntimeManager {
 }
 
 const _up = new THREE.Vector3(0, 1, 0)
+
+/** arc length where riders board at a station (ahead of the bullwheel at a terminal) */
+function boardingS(l: LiftRuntime, station: number, upward: boolean) {
+  const st = l.stations[station]
+  if (station === 0 && upward) return st.s + l.offset + 3.5
+  if (station === l.stations.length - 1 && !upward) return st.s - l.offset - 3.5
+  return st.s
+}
 
 export const liftRuntime = new LiftRuntimeManager()

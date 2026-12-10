@@ -154,7 +154,6 @@ function sag(span: number, t: number) {
   return 4 * span * 0.011 * t * (1 - t)
 }
 
-const _p = new THREE.Vector3()
 /** cable point at arc length s on the up track (clamped) */
 export function cablePoint(l: LiftRuntime, s: number, out: THREE.Vector3, latOut?: THREE.Vector3) {
   s = Math.max(0, Math.min(l.length, s))
@@ -179,24 +178,68 @@ export interface CarrierState {
 }
 
 const _lat = new THREE.Vector3()
+const _c = new THREE.Vector3()
+const _d = new THREE.Vector3()
+const _pa = new THREE.Vector3()
+const _pb = new THREE.Vector3()
+const _ta = new THREE.Vector3()
+const _tb = new THREE.Vector3()
+
+/** loop coordinate → arc length on the up track and side */
+function loopS(l: LiftRuntime, u: number) {
+  const loop = l.length * 2
+  u = ((u % loop) + loop) % loop
+  const upward = u < l.length
+  return { s: upward ? u : loop - u, upward }
+}
+
+/** horizontal travel direction of the up track at arc length s */
+function trackDir(l: LiftRuntime, s: number, out: THREE.Vector3) {
+  cablePoint(l, Math.min(l.length, s + 1), _ta)
+  cablePoint(l, Math.max(0, s - 1), _tb)
+  return out.copy(_ta).sub(_tb).setY(0).normalize()
+}
+
+/**
+ * Grip position for arc length s on one side of the loop. Along the line the two tracks run at
+ * ±offset; inside the last `offset` metres at each terminal the rope wraps around the bullwheel
+ * (radius = offset), so carriers swing round the wheel instead of jumping across.
+ */
+export function loopPoint(l: LiftRuntime, s: number, upward: boolean, out: THREE.Vector3) {
+  const R = l.offset
+  const side = upward ? 1 : -1
+  if (s > l.length - R || s < R) {
+    const top = s > l.length - R
+    const sc = top ? l.length - R : R
+    cablePoint(l, sc, _c, _lat)
+    trackDir(l, sc, _d)
+    const phi = (top ? s - sc : sc - s) / R * (Math.PI / 2)
+    out.copy(_c).addScaledVector(_d, (top ? 1 : -1) * R * Math.sin(phi)).addScaledVector(_lat, side * R * Math.cos(phi))
+    return out
+  }
+  cablePoint(l, s, out, _lat)
+  return out.addScaledVector(_lat, side * R)
+}
+
+/** centre of the bullwheel at the bottom (0) or top (1) terminal */
+export function bullwheelCentre(l: LiftRuntime, top: boolean, out: THREE.Vector3) {
+  return cablePoint(l, top ? l.length - l.offset : l.offset, out)
+}
+
 /**
  * Carrier i on the loop. Loop coordinate u in [0, 2L): [0,L) up track, [L,2L) down track.
- * Carriers dwell shortly at the terminals (u wraps around the bullwheel).
  */
 export function carrierState(l: LiftRuntime, i: number, out: CarrierState): CarrierState {
   const loop = l.length * 2
   const u = (((i * loop) / l.carrierCount + l.phase) % loop + loop) % loop
-  const upward = u < l.length
-  const s = upward ? u : loop - u
-  cablePoint(l, s, out.pos, _lat)
-  out.pos.addScaledVector(_lat, upward ? l.offset : -l.offset)
-  const s2 = Math.min(l.length, s + 1)
-  const s1 = Math.max(0, s - 1)
-  cablePoint(l, s2, _p)
-  out.dir.copy(_p)
-  cablePoint(l, s1, _p)
-  out.dir.sub(_p).setY(0).normalize()
-  if (!upward) out.dir.negate()
+  const { s, upward } = loopS(l, u)
+  loopPoint(l, s, upward, out.pos)
+  const a = loopS(l, u + 0.6), b = loopS(l, u - 0.6)
+  loopPoint(l, a.s, a.upward, _pa)
+  loopPoint(l, b.s, b.upward, _pb)
+  out.dir.copy(_pa).sub(_pb).setY(0)
+  if (out.dir.lengthSq() < 1e-8) trackDir(l, s, out.dir).multiplyScalar(upward ? 1 : -1)
+  out.dir.normalize()
   out.upward = upward
   out.s = s
   return out
