@@ -34,7 +34,17 @@ const STRIP_DEG = 14
 const OVERLAP = 4
 
 /** atlas strips: width/height of the photographed band (from the build script) */
-const STRIPS = [{ aspect: 3.971 }, { aspect: 3.056 }]
+const STRIPS = [
+  { aspect: 3.971 }, // 0 photo 28722: wide range with the big peak
+  { aspect: 3.056 }, // 1 photo 28721
+  { aspect: 3.333 }, // 2 collage 1: lone pyramid over a cloud sea
+  { aspect: 4.72 }, // 3 collage 1: long range over a foggy valley
+  { aspect: 3.294 }, // 4 collage 2: big glaciated peak
+  { aspect: 2.624 }, // 5 collage 2: massif out of cloud
+  { aspect: 2.267 }, // 6 collage 3: sharp peak
+  { aspect: 5.412 }, // 7 collage 3: wide range with a central spire
+]
+const N_ROWS = STRIPS.length
 
 interface Seg {
   strip: number
@@ -42,22 +52,24 @@ interface Seg {
   /** vertical scale of the band (1 = STRIP_DEG) */
   height: number
 }
-// A A' B B' then the same lower and in another order; mirrored neighbours share their edge ridge
+// every segment is a different photograph, alternating big peaks and long ranges, so the ring
+// never repeats; mirrored use is kept for a strip whose light then matches its neighbours
 const SEGMENTS: Seg[] = [
   { strip: 0, mirror: false, height: 1 },
-  { strip: 0, mirror: true, height: 0.92 },
-  { strip: 1, mirror: false, height: 0.82 },
-  { strip: 1, mirror: true, height: 0.74 },
-  { strip: 0, mirror: false, height: 0.7 },
-  { strip: 0, mirror: true, height: 0.78 },
-  { strip: 1, mirror: false, height: 0.95 },
-  { strip: 1, mirror: true, height: 0.86 },
+  { strip: 7, mirror: false, height: 0.75 },
+  { strip: 4, mirror: false, height: 0.95 },
+  { strip: 1, mirror: false, height: 0.85 },
+  { strip: 5, mirror: false, height: 0.95 },
+  { strip: 3, mirror: false, height: 0.8 },
+  { strip: 6, mirror: false, height: 0.9 },
+  { strip: 2, mirror: true, height: 0.85 },
 ]
 const N_SEG = SEGMENTS.length
 
 /** centre azimuth / width (deg) of every segment so that the ring closes exactly */
 function layout() {
-  const raw = SEGMENTS.map((s) => STRIP_DEG * STRIPS[s.strip].aspect)
+  // angular width keeps each photo's proportions at its segment height
+  const raw = SEGMENTS.map((s) => STRIP_DEG * STRIPS[s.strip].aspect * s.height)
   const total = raw.reduce((a, b) => a + b, 0) - N_SEG * OVERLAP
   const k = (360 + N_SEG * OVERLAP) / (total + N_SEG * OVERLAP)
   const widths = raw.map((w) => w * k)
@@ -121,8 +133,8 @@ const FRAG = /* glsl */ `
       if (v < 0.0) { alpha += w; fogA += w; continue; }      // fog sea below the photo band
       float u = s.w > 0.5 ? 1.0 - t : t;
       float du = (s.w > 0.5 ? 1.0 : -1.0) / s.y;
-      vec2 uv = vec2(clamp(u, 0.001, 0.999), (1.0 - s.z) * 0.5 + clamp(v, 0.004, 0.996) * 0.5);
-      vec4 tx = textureGrad(uMap, uv, vec2(dAx * du, dEx * 0.5 / uSegH[i]), vec2(dAy * du, dEy * 0.5 / uSegH[i]));
+      vec2 uv = vec2(clamp(u, 0.001, 0.999), 1.0 - (s.z + 1.0) / ${N_ROWS}.0 + clamp(v, 0.004, 0.996) / ${N_ROWS}.0);
+      vec4 tx = textureGrad(uMap, uv, vec2(dAx * du, dEx / (${N_ROWS}.0 * uSegH[i])), vec2(dAy * du, dEy / (${N_ROWS}.0 * uSegH[i])));
       // the photos end in valley fog: dissolve their lower part into the fog sea
       float fm = 1.0 - smoothstep(0.0, 0.3, v);
       float a = tx.a * w;

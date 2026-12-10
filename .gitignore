@@ -6,3 +6,4 @@ assets-src/
 *.part
 .scratch/
 shots/
+__pycache__/

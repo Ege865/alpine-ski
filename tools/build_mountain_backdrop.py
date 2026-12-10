@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Builds the distant-mountain backdrop atlas from the two source photos in
+Builds the distant-mountain backdrop atlas from the source photos and collages in
 assets/environment/mountains/ (run once; output is committed):
 
   python3 tools/build_mountain_backdrop.py
@@ -8,7 +8,8 @@ assets/environment/mountains/ (run once; output is committed):
 For each photo a band containing only the far ranges is cropped (foreground slopes, trees and the
 sun are left out), the sky is cut away along a hand-traced ridge line that is snapped to the real
 sky/rock edge, colours are bled upwards under the transparent sky so bilinear/mip filtering never
-pulls sky colour into the silhouette, and both strips are packed into one 1024x512 WebP with alpha.
+pulls sky colour into the silhouette, and all strips are packed into one 1024 x (256*N) WebP with alpha (row i = strip i).
+Small crops (the collage panels are ~550 px wide) are upscaled with a light unsharp mask.
 """
 import json, os, sys
 import numpy as np
@@ -43,6 +44,59 @@ STRIPS = [
                   (1080, 246), (1100, 237), (1120, 226), (1140, 214), (1160, 205), (1170, 202), (1180, 206),
                   (1200, 212), (1220, 225), (1240, 234), (1260, 242), (1280, 249), (1300, 254), (1320, 260),
                   (1340, 266), (1360, 267), (1380, 269), (1400, 265), (1420, 259), (1440, 254)],
+    },
+    # --- from the user's collages (collage-N.webp, 1672x941, several panels each)
+    {
+        'traced': True,
+        'file': 'collage-1.webp',  # top-left panel: lone pyramid peak above a cloud sea
+        'box': (105, 95, 555, 230),
+        'ridge': [(105, 139), (130, 134), (155, 129), (165, 124), (175, 120), (185, 116), (195, 112.5), (205, 109), (212, 105), (215, 105),
+                  (225, 107), (240, 112), (260, 122), (280, 132), (300, 147), (310, 152), (330, 157), (350, 165),
+                  (370, 172), (390, 177), (410, 180), (430, 177), (460, 182), (500, 190), (530, 197), (555, 202)],
+    },
+    {
+        'traced': True,
+        'file': 'collage-1.webp',  # top-middle panel: long range over a foggy valley
+        'box': (558, 140, 1030, 240),
+        'ridge': [(558, 170), (580, 170), (600, 167), (620, 167), (640, 170), (660, 170), (680, 167), (700, 164),
+                  (715, 160), (722, 158), (740, 167), (760, 170), (780, 174), (800, 179), (820, 184), (840, 189),
+                  (860, 191), (880, 192), (900, 195), (920, 192), (940, 185), (960, 177), (980, 175), (1000, 170),
+                  (1020, 165), (1030, 162)],
+    },
+    {
+        'traced': True,
+        'file': 'collage-2.webp',  # top-right panel: big glaciated peak
+        'box': (840, 30, 1400, 200),
+        'ridge': [(840, 137), (880, 133), (907, 130), (940, 131), (973, 130), (1000, 127), (1020, 123), (1040, 120),
+                  (1060, 117), (1080, 107), (1100, 97), (1120, 90), (1140, 87), (1160, 83), (1180, 77), (1200, 70),
+                  (1220, 60), (1240, 50), (1253, 43), (1261, 40), (1273, 45), (1293, 60), (1313, 77), (1333, 87),
+                  (1353, 93), (1373, 95), (1393, 91), (1400, 90)],
+    },
+    {
+        'traced': True,
+        'file': 'collage-2.webp',  # bottom-left panel: massif rising out of cloud
+        'box': (150, 618, 785, 860),
+        'ridge': [(150, 656), (164, 654), (186, 644), (207, 636), (229, 633), (250, 628), (271, 624), (282, 622),
+                  (293, 626), (314, 636), (336, 647), (357, 658), (379, 665), (400, 676), (421, 683), (443, 686),
+                  (457, 688), (471, 690), (493, 692), (507, 697), (521, 704), (543, 715), (564, 722), (586, 728),
+                  (607, 733), (629, 736), (650, 738), (671, 744), (700, 751), (729, 754), (757, 765), (785, 772)],
+    },
+    {
+        'traced': True,
+        'file': 'collage-3.webp',  # top-left panel: sharp peak with cloud below
+        'box': (120, 100, 460, 250),
+        'ridge': [(120, 177), (140, 175), (160, 170), (175, 165), (190, 157), (205, 150), (220, 142), (235, 137),
+                  (250, 132), (265, 125), (280, 117), (290, 110), (297, 106), (305, 107), (315, 112), (330, 120),
+                  (345, 130), (360, 137), (380, 142), (400, 147), (420, 152), (440, 155), (460, 162)],
+    },
+    {
+        'traced': True,
+        'file': 'collage-3.webp',  # top-middle panel: wide range with a central spire
+        'box': (590, 125, 1050, 210),
+        'ridge': [(590, 162), (608, 161), (628, 164), (648, 165), (668, 162), (688, 157), (703, 154), (718, 151),
+                  (733, 149), (748, 149), (763, 142), (773, 137), (783, 132), (788, 131), (798, 137), (808, 145),
+                  (818, 150), (833, 155), (848, 157), (863, 160), (878, 165), (898, 165), (918, 165), (938, 164),
+                  (958, 163), (978, 158), (988, 155), (1003, 159), (1018, 161), (1038, 162), (1050, 162)],
     },
 ]
 
@@ -85,10 +139,14 @@ def build_strip(spec):
     H, W, _ = rgb.shape
     px, py = zip(*spec['ridge'])
     guide = np.interp(np.arange(W) + x0, px, py) - y0
-    ridge = snap_ridge(rgb, guide)
-
-    # alpha: 0 above the ridge, 1 below, ~1.2 px anti-aliased edge, slightly eroded to avoid sky fringes
     ys = np.arange(H, dtype=np.float32)[:, None]
+    if spec.get('traced'):
+        # collage panels: clouds and haze sit right on the ridges, so the hand trace is used as is,
+        # only moved down onto the edge by up to 2 px (never up into the sky)
+        ridge = np.maximum(guide, snap_ridge(rgb, guide, search=2))
+    else:
+        ridge = snap_ridge(rgb, guide)
+    # alpha: 0 above the ridge, 1 below, ~1.2 px anti-aliased edge, slightly eroded against sky fringes
     alpha = np.clip((ys - (ridge[None, :] + 0.6)) / 1.2 + 0.5, 0, 1)
 
     # bleed: every pixel above ridge+2 takes the colour found 3 px under the ridge in that column
@@ -101,7 +159,13 @@ def build_strip(spec):
 
     rgba = np.dstack([rgb, alpha])
     img = Image.fromarray((np.clip(rgba, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
+    up = STRIP_W / W
     img = img.resize((STRIP_W, STRIP_H), Image.LANCZOS)
+    if up > 1.3:
+        # collage panels are small: restore some crispness after the upscale (colour only)
+        a = img.getchannel('A')
+        img = img.convert('RGB').filter(ImageFilter.UnsharpMask(radius=1.6, percent=55, threshold=2)).convert('RGBA')
+        img.putalpha(a)
     # ridge line in normalised strip coordinates (v measured upwards from the strip bottom)
     meta = {
         'source': spec['file'],

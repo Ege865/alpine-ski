@@ -371,7 +371,10 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
       const slope = slopeAt(x, z)
       if (slope < 0.78) continue
       if (groomedAt(x, z) > 0.02) continue
-      const p = smoothstep(0.78, 1.3, slope) * 0.55
+      // boulders rest on steep slopes and ledges, never on near-vertical faces (there the rock
+      // shader's crag relief is the outcrop; a boulder on a 70° wall looks glued on)
+      if (slope > 1.3) continue
+      const p = smoothstep(0.78, 1.0, slope) * smoothstep(1.3, 1.08, slope) * 0.6
       if (hash2(ci, cj, 13) > p) continue
       const s = 1.5 + hash2(ci, cj, 14) * 4.5 * (0.6 + smoothstep(0.9, 1.6, slope))
       rocks.push(x, hAt(x, z) - s * 0.35, z, s, hash2(ci, cj, 15) * Math.PI * 2, 0.55 + hash2(ci, cj, 16) * 0.35)
