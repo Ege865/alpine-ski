@@ -1,0 +1,6 @@
+node_modules/
+dist/
+*.tsbuildinfo
+# raw Poly Haven scans (re-download with scripts/fetch-polyhaven.sh)
+assets-src/
+*.part
