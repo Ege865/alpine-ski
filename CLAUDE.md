@@ -80,6 +80,17 @@ Dev tutamaçları için `window.__game` (race, ghost, store, telemetry…) ve `w
    4. Hepsi.
    Devam ederken önce bu soruyu kullanıcıya hatırlat.
 
+8. "Telesiyej istasyonlarını gerçekçi yap, boşluğa düşme hatalarını düzelt, uzak görselleri artır, pist/ağaç
+   görünümü referanstaki gibi olsun" →
+   - pist kenarı dolguları sınırlandı (en çok 5 m dolgu / 12 m yarma) ve kenar şevleri eklendi; uçurumdan düşme kalmadı.
+   - Snowpark Çam Yolu'na taşındı (eski pist düzeltmeden sonra çok dikti).
+   - Modern telesiyej istasyonları (`src/lifts/terminalGeometry.ts`); sandalyeler bullwheel çevresinde döner.
+   - Kolajlardan 6 yeni uzak dağ şeridi eklendi.
+   - Kırmızı güvenlik ağları (`pisteNets.ts`, `PisteFurniture.tsx`): yumuşak çarpıştırıcı, sert çarpmada düşürür.
+     Numaralı pist levhaları ve başlangıç bayrakları da eklendi.
+   - **Yapılmadı:** ağaçların referanstaki gibi yoğun, karlı ladinlere dönüştürülmesi (`treeGeometry.ts`,
+     `Forest.tsx`) sıradaki iş.
+
 ## Bilinen sorunlar / fikirler
 
 - Kuzey duvarı ve doğu/batı yamaçları çok yüksek (vadiden 30–55° ufuk); panorama vadiden yalnız güneyden görünür.

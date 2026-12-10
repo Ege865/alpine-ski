@@ -81,7 +81,7 @@ kare başına veriler doğrudan DOM'a / GPU tamponlarına yazılır.
   her zaman önündedir), çarpışması yoktur ve oyun alanının çok dışındadır. Fotoğrafların gün batımı ışığı
   nötrlenip anlık güneş/gökyüzü ışığıyla yeniden aydınlatılır; sis yoğunluğuna bağlı hava perspektifi, alçakta
   vadi sisi ve güneşe doğru saçılma uygulanır; karlı/sisli havada pus içinde kaybolur.
-- Kayak rampaları ve droplar (`src/world/features.ts`): Çam Yolu'nda S/M/L/XL kicker'lı snowpark
+- Kayak rampaları ve droplar (`src/world/features.ts`): Çam Yolu'nda S/M/L/XL kicker'lı snowpark; pist kenarlarında kırmızı güvenlik ağları, numaralı pist levhaları ve başlangıç bayrakları (`src/world/PisteFurniture.tsx`)
   (dairesel geçiş, masa, parabolik knuckle, iniş eğimi), Bağlantı pistinde dalga (roller) dizisi ve 2,5–8 m
   yüksekliğinde 6 kaya basamağı (drop). Hepsi gerçek arazi yüksekliğine işlenmiştir; fizik ve görsel aynı yüzeyi
   kullanır. Büyük haritada “Rampalar ve droplar” listesiyle ışınlanılabilir; HUD uçuş süresi/mesafe/yükseklik
