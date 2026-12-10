@@ -9,6 +9,8 @@ import { WEATHER_LABELS, atmosphere } from '../environment/atmosphere'
 import { DIFFICULTY_INFO } from '../world/layout'
 import { Minimap } from './Minimap'
 import { Notices } from './Notices'
+import { race } from '../race/raceRuntime'
+import { formatTime, DISCIPLINE_INFO } from '../race/courses'
 
 function snowQuality(weatherSnow: number): string {
   const t = telemetry
@@ -45,6 +47,14 @@ export function HUD() {
   const warnRef = useRef<HTMLDivElement>(null)
   const fpsRef = useRef<HTMLDivElement>(null)
   const stateRef = useRef<HTMLElement>(null)
+  const raceRef = useRef<HTMLDivElement>(null)
+  const raceName = useRef<HTMLDivElement>(null)
+  const raceTime = useRef<HTMLDivElement>(null)
+  const raceGates = useRef<HTMLElement>(null)
+  const racePen = useRef<HTMLElement>(null)
+  const raceBest = useRef<HTMLElement>(null)
+  const raceFlash = useRef<HTMLDivElement>(null)
+  const raceHint = useRef<HTMLDivElement>(null)
   const showFps = useGame((s) => s.settings.showFps)
   const cameraMode = useGame((s) => s.cameraMode)
 
@@ -104,6 +114,28 @@ export function HUD() {
       if (liftInfoRef.current && liftInfoRef.current.textContent !== t.liftInfo) liftInfoRef.current.textContent = t.liftInfo
       if (warnRef.current) warnRef.current.style.display = t.boundaryWarning ? 'block' : 'none'
       if (fpsRef.current) fpsRef.current.textContent = `${Math.round(t.fps)} FPS`
+
+      // race panel
+      const r = race
+      const showRace = r.state !== 'idle' && (r.course || r.lastResult)
+      if (raceRef.current) raceRef.current.style.display = showRace ? 'block' : 'none'
+      if (showRace) {
+        const running = r.state === 'running'
+        const c = running ? r.course! : r.lastResult!.course
+        raceName.current!.textContent = `${c.name} · ${DISCIPLINE_INFO[c.discipline].label}`
+        raceTime.current!.textContent = running ? formatTime(r.time) : formatTime(r.lastResult!.total)
+        raceRef.current!.classList.toggle('done', !running)
+        raceRef.current!.classList.toggle('record', !running && r.lastResult!.best)
+        raceGates.current!.textContent = `${running ? r.next : c.gates.length}/${c.gates.length}`
+        const pen = running ? r.penalty : r.lastResult!.penalty
+        racePen.current!.textContent = pen ? `+${pen} sn` : '0'
+        const best = running ? r.best(c.id) : r.lastResult!.previousBest
+        raceBest.current!.textContent = best !== null ? formatTime(best) : '—'
+        raceFlash.current!.textContent = running
+          ? (r.flashT > 0 ? r.flash : '')
+          : r.lastResult!.best ? (r.lastResult!.previousBest === null ? 'İLK DERECE' : 'YENİ REKOR') : 'BİTİŞ'
+      }
+      if (raceHint.current && raceHint.current.textContent !== r.hint) raceHint.current.textContent = r.hint
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
@@ -134,6 +166,24 @@ export function HUD() {
         <span ref={pisteName} />
         <span ref={pisteDiff} className="diff" />
       </div>
+
+      <div className="hud-race" ref={raceRef} style={{ display: 'none' }}>
+        <div className="race-name" ref={raceName} />
+        <div className="race-time tabular" ref={raceTime} />
+        <div className="race-meta tabular">
+          <span>
+            Kapı <b ref={raceGates} />
+          </span>
+          <span>
+            Ceza <b ref={racePen} />
+          </span>
+          <span>
+            Rekor <b ref={raceBest} />
+          </span>
+        </div>
+        <div className="race-flash" ref={raceFlash} />
+      </div>
+      <div className="hud-race-hint" ref={raceHint} />
 
       <div className="hud-warning" ref={warnRef} style={{ display: 'none' }}>
         Resort sınırına yaklaşıyorsunuz

@@ -11,6 +11,8 @@ import { Forest } from '../world/Forest'
 import { Rocks } from '../world/Rocks'
 import { Village } from '../village/Village'
 import { Lifts } from '../lifts/Lifts'
+import { RaceCourses, RaceDriver } from '../race/RaceCourses'
+import { NpcSkiers } from '../npc/NpcSkiers'
 import { Player } from '../player/Player'
 import { CameraRig } from '../camera/CameraRig'
 import { SkiTracks } from '../effects/SkiTracks'
@@ -62,8 +64,11 @@ export function GameScene() {
       <Rocks />
       <Village />
       <Lifts />
+      <RaceCourses />
+      <RaceDriver />
       <SkiTracks />
       <Player />
+      <NpcSkiers />
       <SnowSpray />
       <Snowfall />
       <CameraRig />

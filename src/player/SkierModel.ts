@@ -10,6 +10,7 @@
  * Implements SkierRig, so a scanned/glTF character can still replace it later.
  */
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import type { SkierPose, SkierRig } from './pose'
 import { createJoints, restJoints, solveSkier, type Joints, POLE, SKI_LEN } from './skierIK'
@@ -151,12 +152,58 @@ export class SkierModel implements SkierRig {
     this.buildHead(look)
     this.buildHandsAndPoles()
     this.buildSkisAndBoots(look)
+    // ~90 small parts → one draw call per material inside each rigidly animated group
+    for (const s of ['L', 'R'] as const) {
+      this.mergeStatic(this.hand[s])
+      this.mergeStatic(this.gauntlet[s])
+      this.mergeStatic(this.pole[s])
+      this.mergeStatic(this.bootCuff[s])
+    }
+    this.mergeStatic(this.headGear)
+    this.mergeStatic(this.skiL)
+    this.mergeStatic(this.skiR)
     this.object.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         o.castShadow = true
         o.receiveShadow = true
       }
     })
+  }
+
+  /**
+   * Merge every (non-skinned, single-material) mesh below `root` into one mesh per material, keeping
+   * their pose relative to `root`. Only valid for parts that never move relative to that group.
+   */
+  private mergeStatic(root: THREE.Object3D) {
+    root.updateMatrixWorld(true)
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert()
+    const buckets = new Map<THREE.Material, { meshes: THREE.Mesh[]; geos: THREE.BufferGeometry[] }>()
+    root.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh || (m as THREE.SkinnedMesh).isSkinnedMesh || Array.isArray(m.material) || m === root) return
+      const src = m.geometry
+      const g = src.index ? src.toNonIndexed() : src.clone()
+      for (const name of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(name)) g.deleteAttribute(name)
+      if (!g.getAttribute('normal')) g.computeVertexNormals()
+      if (!g.getAttribute('uv')) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2))
+      g.clearGroups()
+      g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld))
+      const b = buckets.get(m.material) ?? { meshes: [], geos: [] }
+      b.meshes.push(m)
+      b.geos.push(g)
+      buckets.set(m.material, b)
+    })
+    for (const [material, b] of buckets) {
+      if (b.meshes.length < 2) {
+        b.geos.forEach((g) => g.dispose())
+        continue
+      }
+      const merged = mergeGeometries(b.geos)
+      b.geos.forEach((g) => g.dispose())
+      if (!merged) continue
+      for (const m of b.meshes) m.removeFromParent()
+      root.add(new THREE.Mesh(this.geo(merged), material))
+    }
   }
 
   private mat<T extends THREE.Material>(m: T): T {

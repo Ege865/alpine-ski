@@ -4,6 +4,9 @@ import { useGame } from '../game/store'
 import { telemetry } from '../game/runtime'
 import { getMapBase, drawMapLabels, worldToMap, MAP_SIZE } from './mapRender'
 import { DIFFICULTY_INFO, POIS } from '../world/layout'
+import { getCourses, startSpot, formatTime, DISCIPLINE_INFO } from '../race/courses'
+import { race } from '../race/raceRuntime'
+import { playerState } from '../player/Player'
 
 export function BigMap() {
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -22,6 +25,30 @@ export function BigMap() {
       g.setTransform(1, 0, 0, 1, 0, 0)
       g.drawImage(getMapBase(), 0, 0, c.width, c.height)
       drawMapLabels(g, scale, discovered)
+      // race courses: dotted gate line, start flag and finish
+      for (const c of getCourses()) {
+        g.fillStyle = 'rgba(20,24,30,0.75)'
+        for (const gt of c.gates) {
+          const [gx, gy] = worldToMap(gt.x, gt.z)
+          g.beginPath()
+          g.arc(gx * scale, gy * scale, 2.2, 0, Math.PI * 2)
+          g.fill()
+        }
+        const [sx, sy] = worldToMap(c.start.x, c.start.z)
+        g.save()
+        g.translate(sx * scale, sy * scale)
+        g.fillStyle = '#fff'
+        g.strokeStyle = '#1b1f26'
+        g.lineWidth = 2
+        g.beginPath()
+        g.moveTo(0, 0)
+        g.lineTo(0, -22)
+        g.stroke()
+        g.fillStyle = '#b3121f'
+        g.fillRect(0, -22, 16, 11)
+        g.strokeRect(0, -22, 16, 11)
+        g.restore()
+      }
       const [mx, my] = worldToMap(telemetry.x, telemetry.z)
       const h = telemetry.heading
       g.save()
@@ -66,6 +93,33 @@ export function BigMap() {
           <div style={{ marginTop: 6 }}>
             Gizli yerler: {hiddenFound} / {hiddenTotal}
           </div>
+        </div>
+        <div className="bigmap-races">
+          <div className="title">Yarış parkurları</div>
+          {getCourses().map((c) => {
+            const best = race.best(c.id)
+            return (
+              <div className="race-row" key={c.id}>
+                <i className={`badge ${c.piste.difficulty}`}>{c.piste.id}</i>
+                <div className="info">
+                  <b>{c.name}</b>
+                  <span>
+                    {DISCIPLINE_INFO[c.discipline].label} · {c.gates.length} kapı · {(c.length / 1000).toFixed(1).replace('.', ',')} km
+                    {best !== null && <> · Rekor {formatTime(best)}</>}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    race.abort('yeni parkura geçildi')
+                    playerState.teleport = startSpot(c)
+                    setMapOpen(false)
+                  }}
+                >
+                  Başlangıca git
+                </button>
+              </div>
+            )
+          })}
         </div>
         <div className="bigmap-close">
           <kbd>M</kbd> Kapat
