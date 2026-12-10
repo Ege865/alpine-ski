@@ -5,7 +5,7 @@
 
 export type Action =
   | 'forward' | 'brake' | 'left' | 'right' | 'jump' | 'tuck'
-  | 'camera' | 'reset' | 'pause' | 'interact' | 'fastForward' | 'map'
+  | 'camera' | 'reset' | 'pause' | 'interact' | 'fastForward' | 'map' | 'ghost'
 
 const BINDINGS: Record<Action, string[]> = {
   forward: ['KeyW', 'ArrowUp'],
@@ -20,6 +20,7 @@ const BINDINGS: Record<Action, string[]> = {
   interact: ['KeyE', 'Enter'],
   fastForward: ['KeyF'],
   map: ['KeyM'],
+  ghost: ['KeyG'],
 }
 
 class InputManager {

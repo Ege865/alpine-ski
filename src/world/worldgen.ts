@@ -10,7 +10,7 @@ import {
 
 export const SURF_RES = 4 // metres per surface texel
 export const SURF_N = (WORLD_HALF * 2) / SURF_RES + 1 // 1025
-export const FAR_N = 321
+export const FAR_N = 513
 export const FAR_SIZE = 26000
 
 export interface WorldData {
@@ -338,6 +338,22 @@ export function generateWorld(progress: Progress = () => {}): WorldData {
       const x = -FAR_SIZE / 2 + (i / (FAR_N - 1)) * FAR_SIZE
       const inner = Math.max(Math.abs(x), Math.abs(z)) < WORLD_HALF
       far[j * FAR_N + i] = inner ? sampleBilinear(heights, N, GRID_RES, x, z) - 30 : hf.farHeight(x, z)
+    }
+  }
+  // the ridged noise leaves needle-thin spires at ~50 m sampling: two light smoothing passes over the
+  // distant ranges (not the resort, which the detailed terrain covers) give real buttresses and arêtes
+  for (let pass = 0; pass < 2; pass++) {
+    const src = far.slice()
+    for (let j = 1; j < FAR_N - 1; j++) {
+      const z = -FAR_SIZE / 2 + (j / (FAR_N - 1)) * FAR_SIZE
+      for (let i = 1; i < FAR_N - 1; i++) {
+        const x = -FAR_SIZE / 2 + (i / (FAR_N - 1)) * FAR_SIZE
+        if (Math.max(Math.abs(x), Math.abs(z)) < WORLD_HALF + 150) continue
+        const k = j * FAR_N + i
+        const avg = (src[k - 1] + src[k + 1] + src[k - FAR_N] + src[k + FAR_N]) * 0.25
+        // only cut peaks (keeps valleys and gullies sharp)
+        far[k] = src[k] > avg ? src[k] * 0.55 + avg * 0.45 : src[k]
+      }
     }
   }
 

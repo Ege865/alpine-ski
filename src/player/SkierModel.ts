@@ -125,6 +125,25 @@ function makeSkiGeometry(): THREE.BufferGeometry {
 
 // ---------------------------------------------------------------------------------------------
 
+/** A full-body pose in root space coming from the ragdoll (see physics/ragdoll.ts). */
+export interface RagdollFrame {
+  J: Joints
+  leftLower: V3
+  leftUpper: V3
+  headQ: THREE.Quaternion
+  skiPos: [V3, V3]
+  skiQuat: [THREE.Quaternion, THREE.Quaternion]
+}
+
+export function createRagdollFrame(): RagdollFrame {
+  return {
+    J: createJoints(), leftLower: v(1, 0, 0), leftUpper: v(1, 0, 0), headQ: new THREE.Quaternion(),
+    skiPos: [v(), v()], skiQuat: [new THREE.Quaternion(), new THREE.Quaternion()],
+  }
+}
+
+const JOINT_KEYS = ['pelvis', 'waist', 'chest', 'neck', 'head', 'hipL', 'hipR', 'kneeL', 'kneeR', 'ankleL', 'ankleR', 'shL', 'shR', 'elL', 'elR', 'handL', 'handR', 'tipL', 'tipR'] as const
+
 export class SkierModel implements SkierRig {
   readonly object = new THREE.Group()
   readonly eye = v()
@@ -133,6 +152,8 @@ export class SkierModel implements SkierRig {
   private bones: THREE.Bone[] = []
   private skeleton!: THREE.Skeleton
   private J: Joints = createJoints()
+  /** ragdoll pose blended over the animated pose (w = 0 … 1) */
+  override: { frame: RagdollFrame; w: number } | null = null
   private materials: THREE.Material[] = []
   private geometries: THREE.BufferGeometry[] = []
   private textures: THREE.Texture[] = []
@@ -254,20 +275,21 @@ export class SkierModel implements SkierRig {
     this.skeleton = new THREE.Skeleton(this.bones)
   }
 
-  private poseBones(J: Joints) {
+  private poseBones(J: Joints, leftLower: V3 = J.left, leftUpper: V3 = J.left, headQ?: THREE.Quaternion) {
     const B = this.bones
-    setBone(B[BONE.hips], J.pelvis, _hipsTo.copy(J.pelvis).add(J.hipsUp), J.left)
-    setBone(B[BONE.chest], J.waist, J.neck, J.left)
+    setBone(B[BONE.hips], J.pelvis, _hipsTo.copy(J.pelvis).add(J.hipsUp), leftLower)
+    setBone(B[BONE.chest], J.waist, J.neck, leftUpper)
     B[BONE.head].position.copy(J.head)
-    B[BONE.head].quaternion.setFromEuler(J.headTilt)
-    setBone(B[BONE.upperL], J.shL, J.elL, J.left)
-    setBone(B[BONE.foreL], J.elL, J.handL, J.left)
-    setBone(B[BONE.upperR], J.shR, J.elR, J.left)
-    setBone(B[BONE.foreR], J.elR, J.handR, J.left)
-    setBone(B[BONE.thighL], J.hipL, J.kneeL, J.left)
-    setBone(B[BONE.shinL], J.kneeL, J.ankleL, J.left)
-    setBone(B[BONE.thighR], J.hipR, J.kneeR, J.left)
-    setBone(B[BONE.shinR], J.kneeR, J.ankleR, J.left)
+    if (headQ) B[BONE.head].quaternion.copy(headQ)
+    else B[BONE.head].quaternion.setFromEuler(J.headTilt)
+    setBone(B[BONE.upperL], J.shL, J.elL, leftUpper)
+    setBone(B[BONE.foreL], J.elL, J.handL, leftUpper)
+    setBone(B[BONE.upperR], J.shR, J.elR, leftUpper)
+    setBone(B[BONE.foreR], J.elR, J.handR, leftUpper)
+    setBone(B[BONE.thighL], J.hipL, J.kneeL, leftLower)
+    setBone(B[BONE.shinL], J.kneeL, J.ankleL, leftLower)
+    setBone(B[BONE.thighR], J.hipR, J.kneeR, leftLower)
+    setBone(B[BONE.shinR], J.kneeR, J.ankleR, leftLower)
   }
 
   // ------------------------------------------------------------------------------- clothing
@@ -542,23 +564,6 @@ export class SkierModel implements SkierRig {
     void dt
     const J = this.J
     solveSkier(p, J)
-    this.poseBones(J)
-    this.eye.copy(J.head).add(_a.set(0, 0.02, 0.09))
-
-    // gauntlets along the forearm, hands around the grips, poles from hand to tip
-    for (const s of ['L', 'R'] as const) {
-      const side = s === 'L' ? 1 : -1
-      const hand = s === 'L' ? J.handL : J.handR
-      const el = s === 'L' ? J.elL : J.elR
-      const tip = s === 'L' ? J.tipL : J.tipR
-      orientZ(this.gauntlet[s], hand, el, _t1.set(0, 0, 1))
-      this.gauntlet[s].position.lerp(el, 0.06)
-      const up = _t2.subVectors(hand, tip).normalize()
-      const outward = _t3.copy(J.left).multiplyScalar(side)
-      orientZ(this.hand[s], hand, _t4.copy(hand).add(up), outward)
-      orientZ(this.pole[s], hand, _t4.copy(hand).add(up), _t1.set(0, 0, 1))
-      this.pole[s].position.addScaledVector(up, 0.02)
-    }
 
     // skis under the ankles: yaw (skid + wedge), pitch with the slope, roll on edge
     const wedge = p.plough * 0.3
@@ -567,19 +572,61 @@ export class SkierModel implements SkierRig {
     for (const s of ['L', 'R'] as const) {
       const ski = s === 'L' ? this.skiL : this.skiR
       const ank = s === 'L' ? J.ankleL : J.ankleR
-      const knee = s === 'L' ? J.kneeL : J.kneeR
       const yaw = p.skidAngle + (s === 'L' ? -wedge : wedge)
       ski.rotation.set(pitch, yaw, edgeRoll + p.slopeRoll * (1 - p.sitting), 'YXZ')
       ski.position.set(ank.x, ank.y - (p.sitting > 0 ? 0.12 : 0.1), ank.z - 0.02)
-      // boot cuff hinges at the ankle and follows the shin forward lean
-      const fwd = _t1.set(Math.sin(yaw), 0, Math.cos(yaw))
-      orientZ(this.bootCuff[s], ank, knee, fwd)
     }
-    this.skiTails[0].set(0, 0.01, -SKI_LEN * 0.42).applyEuler(this.skiL.rotation).add(this.skiL.position)
-    this.skiTails[1].set(0, 0.01, -SKI_LEN * 0.42).applyEuler(this.skiR.rotation).add(this.skiR.position)
 
-    // falling: roll the whole body onto its side
-    if (p.fallen > 0.001) {
+    // ragdoll blend (falls and getting up)
+    let leftLower: V3 = J.left, leftUpper: V3 = J.left
+    let headQ: THREE.Quaternion | undefined
+    const o = this.override
+    const ragW = o ? Math.min(1, Math.max(0, o.w)) : 0
+    if (o && ragW > 0) {
+      const F = o.frame
+      for (const k of JOINT_KEYS) J[k].lerp(F.J[k], ragW)
+      leftLower = _ll.copy(J.left).lerp(F.leftLower, ragW).normalize()
+      leftUpper = _lu.copy(J.left).lerp(F.leftUpper, ragW).normalize()
+      J.left.copy(leftUpper)
+      J.hipsUp.lerp(F.J.hipsUp, ragW).normalize()
+      J.spine.lerp(F.J.spine, ragW).normalize()
+      headQ = _hq.setFromEuler(J.headTilt).slerp(F.headQ, ragW)
+      this.skiL.position.lerp(F.skiPos[0], ragW)
+      this.skiR.position.lerp(F.skiPos[1], ragW)
+      this.skiL.quaternion.slerp(F.skiQuat[0], ragW)
+      this.skiR.quaternion.slerp(F.skiQuat[1], ragW)
+    }
+
+    this.poseBones(J, leftLower, leftUpper, headQ)
+    this.eye.copy(J.head).add(_a.set(0, 0.02, 0.09))
+
+    // gauntlets along the forearm, hands around the grips, poles from hand to tip
+    for (const s of ['L', 'R'] as const) {
+      const side = s === 'L' ? 1 : -1
+      const hand = s === 'L' ? J.handL : J.handR
+      const el = s === 'L' ? J.elL : J.elR
+      const tip = s === 'L' ? J.tipL : J.tipR
+      orientZ(this.gauntlet[s], hand, el, ragW > 0 ? _t1.crossVectors(leftUpper, _t2.subVectors(el, hand)).normalize() : _t1.set(0, 0, 1))
+      this.gauntlet[s].position.lerp(el, 0.06)
+      const up = _t2.subVectors(hand, tip).normalize()
+      const outward = _t3.copy(J.left).multiplyScalar(side)
+      orientZ(this.hand[s], hand, _t4.copy(hand).add(up), outward)
+      orientZ(this.pole[s], hand, _t4.copy(hand).add(up), ragW > 0 ? outward : _t1.set(0, 0, 1))
+      this.pole[s].position.addScaledVector(up, 0.02)
+    }
+
+    // boot cuffs hinge at the ankle and follow the shin forward lean
+    for (const s of ['L', 'R'] as const) {
+      const ski = s === 'L' ? this.skiL : this.skiR
+      const ank = s === 'L' ? J.ankleL : J.ankleR
+      const knee = s === 'L' ? J.kneeL : J.kneeR
+      orientZ(this.bootCuff[s], ank, knee, _t1.set(0, 0, 1).applyQuaternion(ski.quaternion))
+    }
+    this.skiTails[0].set(0, 0.01, -SKI_LEN * 0.42).applyQuaternion(this.skiL.quaternion).add(this.skiL.position)
+    this.skiTails[1].set(0, 0.01, -SKI_LEN * 0.42).applyQuaternion(this.skiR.quaternion).add(this.skiR.position)
+
+    // simple fall (NPCs / ghosts without a ragdoll): roll the whole body onto its side
+    if (p.fallen > 0.001 && ragW === 0) {
       const f = p.fallen
       this.body.rotation.set(0, 0, p.fallSide * 1.35 * f)
       this.body.position.set(-p.fallSide * 0.55 * f, -0.12 * f, 0)
@@ -587,6 +634,29 @@ export class SkierModel implements SkierRig {
       this.body.rotation.set(0, 0, 0)
       this.body.position.set(0, 0, 0)
     }
+  }
+
+  /**
+   * World-space start state for the ragdoll, from the pose drawn last frame: joints, ski tips and
+   * tails, pole tips (indexed like physics/ragdoll P) and each ski's up vector.
+   */
+  ragdollPoints(out: V3[], skiUp: [V3, V3]) {
+    const J = this.J
+    const m = this.object.matrixWorld
+    const order = [J.pelvis, J.waist, J.chest, J.neck, J.head, J.shL, J.shR, J.elL, J.elR, J.handL, J.handR, J.hipL, J.hipR, J.kneeL, J.kneeR, J.ankleL, J.ankleR]
+    order.forEach((p, i) => out[i].copy(p).applyMatrix4(m))
+    const skiPt = (ski: THREE.Object3D, z: number, o: V3) => o.set(0, 0, z).applyQuaternion(ski.quaternion).add(ski.position).applyMatrix4(m)
+    skiPt(this.skiL, SKI_LEN / 2, out[17])
+    skiPt(this.skiL, -SKI_LEN / 2, out[18])
+    skiPt(this.skiR, SKI_LEN / 2, out[19])
+    skiPt(this.skiR, -SKI_LEN / 2, out[20])
+    out[21].copy(J.tipL).applyMatrix4(m)
+    out[22].copy(J.tipR).applyMatrix4(m)
+    out[23].set(0.09, 0.1, 0).applyQuaternion(this.skiL.quaternion).add(this.skiL.position).applyMatrix4(m)
+    out[24].set(-0.09, 0.1, 0).applyQuaternion(this.skiR.quaternion).add(this.skiR.position).applyMatrix4(m)
+    const q = _hq.setFromRotationMatrix(m)
+    skiUp[0].set(0, 1, 0).applyQuaternion(this.skiL.quaternion).applyQuaternion(q)
+    skiUp[1].set(0, 1, 0).applyQuaternion(this.skiR.quaternion).applyQuaternion(q)
   }
 
   dispose() {
@@ -597,7 +667,7 @@ export class SkierModel implements SkierRig {
   }
 }
 
-const _t1 = v(), _t2 = v(), _t3 = v(), _t4 = v(), _hipsTo = v()
+const _t1 = v(), _t2 = v(), _t3 = v(), _t4 = v(), _hipsTo = v(), _ll = v(), _lu = v(), _hq = new THREE.Quaternion()
 
 // ------------------------------------------------------------------------------- goggle geometry
 /** goggle surface: an ellipsoid patch in front of the face; (u, v) in [-1, 1] */

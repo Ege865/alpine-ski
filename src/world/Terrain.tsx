@@ -8,7 +8,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { getWorld } from './World'
 import { GRID_RES, WORLD_HALF, WORLD_SIZE } from './layout'
-import { createTerrainMaterial } from './terrainMaterial'
+import { acquireTerrainMaterial, releaseTerrainMaterial } from './terrainMaterial'
 import { atmosphere } from '../environment/atmosphere'
 import { useGame, QUALITY_PRESETS } from '../game/store'
 import { focus } from '../game/runtime'
@@ -129,15 +129,16 @@ export function Terrain() {
   const { camera } = useThree()
   const quality = useGame((s) => s.settings.quality)
   const group = useRef<THREE.Group>(null)
-  const { material, uniforms } = useMemo(() => createTerrainMaterial(world.surfaceTexture), [world])
+  const shared = useMemo(() => acquireTerrainMaterial(world.surfaceTexture), [world])
+  const { material, uniforms } = shared
   const cache = useRef(new Map<string, NodeEntry>())
   const frame = useRef(0)
   const weather = useGame((s) => s.weather)
 
   useEffect(() => () => {
     for (const e of cache.current.values()) e.mesh?.geometry.dispose()
-    material.dispose()
-  }, [material])
+    releaseTerrainMaterial(shared)
+  }, [shared])
 
   useFrame(() => {
     const g = group.current

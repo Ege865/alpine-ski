@@ -7,7 +7,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 export const PH_TEXTURES = [
-  'snow_02', 'dry_riverbed_rock',
+  'snow_02', 'dry_riverbed_rock', 'cliff_side',
   'weathered_planks', 'wood_planks', 'plastered_wall', 'stone_wall', 'roof_slates_02', 'concrete_wall_004',
   'denim_fabric', 'jersey_melange', 'fabric_leather_02',
 ] as const

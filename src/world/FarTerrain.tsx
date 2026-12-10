@@ -1,5 +1,5 @@
 /**
- * Distant mountain ranges surrounding the resort (26 km square ring), sharing the terrain material
+ * Distant mountain ranges surrounding the resort (26 km square ring, ~51 m grid), sharing the terrain material
  * so lighting, snow and rock read consistently all the way to the horizon.
  */
 import { useMemo } from 'react'
@@ -52,6 +52,7 @@ export function FarTerrain() {
     const { material, uniforms } = createTerrainMaterial(world.surfaceTexture)
     // beyond the resort there is forest only as a tint: fade it in everywhere
     uniforms.uForestFade.value.set(0, 1)
+    uniforms.uFar.value = 1
     const m = new THREE.Mesh(g, material)
     m.receiveShadow = false
     m.matrixAutoUpdate = false

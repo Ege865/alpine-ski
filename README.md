@@ -31,6 +31,7 @@ Masaüstü GPU önerilir (WebGL2). Zayıf donanımda Ayarlar → Kalite → Dü�
 | E / Q | İstasyonda yukarı / aşağı yönlü asansöre bin · yolculukta “sonraki istasyonda in” |
 | F (basılı) | Asansör yolculuğunu hızlandır |
 | C | 3. şahıs / 1. şahıs kamera |
+| G | Yarış hayaletini göster / gizle |
 | M | Büyük harita (yarış parkurları listesi → “Başlangıca git”) |
 | Fare sürükle / tekerlek | Kamerayı döndür / yakınlaştır |
 | R | Başlangıç noktasına dön |
@@ -41,7 +42,7 @@ Masaüstü GPU önerilir (WebGL2). Zayıf donanımda Ayarlar → Kalite → Dü�
 ```
 src/
   world/        dünya üretimi (worker), yükseklik alanı, pist oyma, LOD arazi, uzak dağlar, orman, kayalar, arazi shader'ı
-  physics/      kayak fiziği (120 Hz sabit adım, nokta-kütle + kenar tutuşu modeli)
+  physics/      kayak fiziği (120 Hz sabit adım, nokta-kütle + kenar tutuşu modeli), ragdoll düşme (PBD)
   player/       oyuncu denetleyicisi, iskelet tabanlı (skinned) kayakçı modeli (SkierModel, skierBody, skierIK),
                 poz sistemi (SkierRig arayüzü)
   assets/       Poly Haven varlıklarının ön yüklenmesi (dokular, taranmış kayalar) ve prosedürel yedekler
@@ -49,7 +50,8 @@ src/
   camera/       3./1. şahıs kamera, yumuşak geçiş, arazi çarpışması, menü sinematiği
   lifts/        gondol + telesiyej hatları, kablo/direk/sarkma, taşıyıcı animasyonu, binme/inme durum makinesi
   village/      köy, oteller, dağ evleri, restoranlar, tabelalar, pist işaretleri, otopark
-  environment/  gökyüzü, güneş/ay, gün döngüsü, hava durumu modeli, ışık, sis, ortam haritası (PMREM)
+  environment/  gökyüzü, güneş/ay, gün döngüsü, hava durumu modeli, ışık, sis, ortam haritası (PMREM),
+                fotoğraf tabanlı uzak dağ panoraması (DistantMountains)
   effects/      kayak izleri, kar püskürmesi, kar yağışı
   audio/        Web Audio ile prosedürel ses motoru
   race/         yarış parkurları (kapı yerleşimi), yarış zamanlayıcısı / kapı denetimi, kapı ve start/bitiş kemerleri
@@ -64,7 +66,30 @@ nesneleri ve zustand deposu üzerinden haberleşir. React yalnızca anlamlı dur
 kare başına veriler doğrudan DOM'a / GPU tamponlarına yazılır.
 
 ### Dünya
-- 4 × 4 km oynanabilir alan, 2 m çözünürlüklü yükseklik alanı (2049²), 26 km'lik uzak dağ halkası.
+- 4 × 4 km oynanabilir alan, 2 m çözünürlüklü yükseklik alanı (2049²), 26 km'lik uzak dağ halkası (~51 m ızgara).
+- Uzak 3D sıradağlar: kaya payandaları, karla dolu oluklar ve çıkıntılarda tutunan kar; dik yüzlerde üçlü-düzlem
+  (triplanar) katmanlı kaya dokusu (`cliff_side`), ağ çözünürlüğünün çok altındaki kaya sırtı/oluk detayı tek bir
+  döşenebilir eğim dokusundan (3 okuma) gelir. Halka, tesisten uzaklaştıkça alçalır; böylece fotoğraf panoraması
+  tesisin üst yarısından ve vadi çıkışından görünür.
+- **Uzak arka plan dağları** (`src/environment/DistantMountains.tsx`): iki dağ fotoğrafı
+  (`assets/environment/mountains/`) `tools/build_mountain_backdrop.py` ile işlenir — yalnızca uzak sıradağ bandı
+  kırpılır (ön plandaki yamaç, ağaç ve güneş dışarıda kalır), gökyüzü elle izlenip kenara oturtulan sırt çizgisi
+  boyunca kesilir, 1024×512 tek bir WebP atlasına (~120 kB) paketlenir. Oyunda 30 km yarıçaplı tek bir silindir
+  bant (tek draw call) 8 parçayla (aynalanmış ve farklı yükseklikte) 360° döner; komşu parçalar birbirine geçerek
+  yumuşak geçiş yapar, aynalı çiftler aynı sırt yüksekliğinde birleşir — kenarda kesilme/boşluk yok. Bant dünyada
+  sabittir (gerçek paralaks, yükseldikçe ufka göre alçalır), yalnızca gökyüzü piksellerine çizilir (gerçek arazi
+  her zaman önündedir), çarpışması yoktur ve oyun alanının çok dışındadır. Fotoğrafların gün batımı ışığı
+  nötrlenip anlık güneş/gökyüzü ışığıyla yeniden aydınlatılır; sis yoğunluğuna bağlı hava perspektifi, alçakta
+  vadi sisi ve güneşe doğru saçılma uygulanır; karlı/sisli havada pus içinde kaybolur.
+- Kayak rampaları ve droplar (`src/world/features.ts`): Panorama Kuşağı'nda S/M/L/XL kicker'lı snowpark
+  (dairesel geçiş, masa, parabolik knuckle, iniş eğimi), Bağlantı pistinde dalga (roller) dizisi ve 2,5–8 m
+  yüksekliğinde 6 kaya basamağı (drop). Hepsi gerçek arazi yüksekliğine işlenmiştir; fizik ve görsel aynı yüzeyi
+  kullanır. Büyük haritada “Rampalar ve droplar” listesiyle ışınlanılabilir; HUD uçuş süresi/mesafe/yükseklik
+  gösterir.
+
+![Gerçekçi sıradağlar](docs/screenshots/19-gercekci-siradaglar.png)
+![Uzak dağ panoraması](docs/screenshots/20-uzak-dag-panoramasi.png)
+![Akşam ışığında panorama](docs/screenshots/21-panorama-aksam.png)
 - 10 işaretli pist (yeşil/mavi/kırmızı/siyah), eğimleri zorluk sınırlarına göre kazı-dolgu ile derecelendirilmiş,
   ezilmiş kar (kadife/corduroy) dokusu; pist dışı alanlar, orman rotaları, 5 gizli keşif noktası.
 - 4 asansör hattı: 3 istasyonlu gondol (ara istasyonda inilebilir) ve 3 telesiyej.
@@ -74,7 +99,15 @@ kare başına veriler doğrudan DOM'a / GPU tamponlarına yazılır.
 ### Fizik
 Eğim ivmesi, kinetik kar sürtünmesi (ezilmiş/toz kar), duruşa bağlı hava direnci (tuck), kenar tutuşu ile carving,
 yan kayma sürtünmesi, hıza bağlı dönüş yarıçapı, momentum, kar sabanı, baton itişi, sırtlarda havalanma,
-iniş darbesi, ağaç/bina/direk çarpışmaları, düşme ve kalkma.
+iniş darbesi, ağaç/bina/direk çarpışmaları, düşme ve kalkma. Rampanın ucunda (dışbükey kırılma) havalanma, kaya
+basamağına çarpma, toz karda daha yumuşak iniş.
+
+**Gerçekçi düşme (ragdoll):** sert çarpışma, dengesiz/sert iniş veya duvara çarpmada kayakçı 25 parçacıklı bir
+konum-tabanlı (PBD/Verlet) ragdoll'a geçer: rijit pelvis/göğüs kümeleri, diz menteşesi, omurga/boyun/kol açı
+sınırları, kayakların ve batonların gerçek temas sürtünmesi (kayak boyunca kayar, enine tutar), momentum korunumu.
+Gövde yuvarlanır, kayar, durur; ardından fall-line'a dik dönerek animasyonla ayağa kalkar.
+
+![Ragdoll düşme](docs/screenshots/22-ragdoll-dusme.png)
 
 ### Yarış modu
 - 4 parkur: Panorama Dev Slalom (42 kapı), Kuzey Duvarı Slalomu (59 kapı), Kartal Süper-G (26 kapı) ve
@@ -84,6 +117,12 @@ iniş darbesi, ağaç/bina/direk çarpışmaları, düşme ve kalkma.
   geçilince başlar, bitiş çizgisinde durur. Kaçırılan her kapı +3 sn ceza. Her parkurun en iyi 5 derecesi
   tarayıcıda (localStorage) saklanır; HUD'da süre, kapı, ceza ve rekor gösterilir.
 - Asansöre binmek, ışınlanmak, parkurdan 110 m uzaklaşmak veya R ile sıfırlamak koşuyu iptal eder.
+- **Hayalet yarışçı:** her koşu 15 Hz'de kaydedilir (konum, yön ve animasyon pozu). Parkurdaki en iyi koşu
+  tarayıcıda saklanır ve sonraki denemelerde saydam mavi bir kayakçı olarak birlikte kayar; her kapıda hayalete göre
+  fark (“Kapı 7/42 · −0,42 sn”), bitişte toplam fark gösterilir. Daha hızlı bitirince yeni hayalet kaydedilir.
+  G ile gizlenip açılır.
+
+![Hayalet yarışçı](docs/screenshots/23-hayalet-yarisci.png)
 
 ![Yarış parkurları](docs/screenshots/16-yaris-parkurlari.png)
 ![Yarış süresi](docs/screenshots/17-yaris-sure.png)
@@ -100,7 +139,7 @@ modeliyle çizilir, gölgeleri 70 m içinde açılır.
 
 Gerçek dokular ve kaya taramaları [Poly Haven](https://polyhaven.com) kaynaklıdır ve **CC0** (kamu malı) lisanslıdır:
 
-- Dokular (1k JPG: albedo, OpenGL normal, AO/pürüzlülük/metallik): `snow_02`, `dry_riverbed_rock`, `weathered_planks`,
+- Dokular (1k JPG: albedo, OpenGL normal, AO/pürüzlülük/metallik): `snow_02`, `dry_riverbed_rock`, `cliff_side`, `weathered_planks`,
   `wood_planks`, `plastered_wall`, `stone_wall`, `roof_slates_02`, `concrete_wall_004`, `denim_fabric`,
   `jersey_melange`, `fabric_leather_02`
 - Kaya modelleri: `namaqualand_boulder_02`, `rock_07`, `rock_09`
@@ -113,7 +152,7 @@ Dosyalar eksikse oyun otomatik olarak prosedürel dokulara geri döner.
 
 - **Rapier kullanılmadı.** Kayak hissi için özel bir nokta-kütle + kenar tutuşu modeli, birebir arazi üçgenleri
   üzerinde 120 Hz'de çalışıyor; trimesh üzerinde rijit gövde hem pahalı hem de kayak hissi açısından zayıf.
-  Rapier ileride ragdoll düşmeler veya serbest fizik nesneleri için eklenebilir.
+  Ragdoll da kendi küçük PBD çözücüsüyle yazıldı. Bağlama açılması (kayağın ayaktan çıkması) yok.
 - **Gerçek varlıklar yalnızca Poly Haven'dan (CC0).** Ağaç dalları, bark, yollar, tabelalar ve kayakçının ceketi hâlâ
   prosedürel dokuludur (Poly Haven'da kayak ceketi naylonu yok; ağaç gövdeleri dalların arkasında görünmediği için
   kabuk dokusu eklenmedi). Gerçek bir glTF kayakçı modeli `SkierRig` arayüzü (`src/player/pose.ts`) uygulanarak
@@ -130,8 +169,12 @@ Dosyalar eksikse oyun otomatik olarak prosedürel dokulara geri döner.
   hücreler ~300 / ~80 üçgenlik sürümleri kullanır.
 - NPC kayakçılar sabit bir sinüs çizgisini izler: oyuncuyla ya da birbirleriyle çarpışmazlar, düşmezler, asansöre
   binmezler; 8 farklı kıyafet rengi paylaşılır. Uzaktakiler hiç çizilmez (uzak LOD/impostor yok).
-- Yarış modunda çevrimiçi sıralama, rakip/hayalet (ghost) koşusu ve kapıya çarpma fiziği yok; kapı direkleri
+- Yarış modunda çevrimiçi sıralama ve kapıya çarpma fiziği yok; hayalet yalnızca bu tarayıcıda saklanır. Kapı direkleri
   oyuncuyla çarpışmaz (yalnızca start/bitiş kemeri kuleleri çarpışır). Kayak okulu yok.
+- Uzak dağ fotoğraflarının ışığı fotoğrafa gömülüdür (soldan gün batımı); doygunluk azaltılıp anlık ışıkla
+  yeniden boyanarak nötrlenir, ama güneş ters taraftayken gölgeler fotoğraftaki yönde kalır. Panorama 2 fotoğraftan
+  türetildiği için 360°'de aynı zirveler aynalanmış/ölçeklenmiş olarak ~180° arayla tekrar eder. Kuzey duvarı ve
+  doğu/batı yamaçları çok yüksek olduğundan panorama vadinin dibinden yalnızca güney çıkışından görünür.
 - Asansör istasyon binaları sade; bekleme alanı ve turnike animasyonu yok.
 - Bazı terraslı pistlerin kenar şevleri uzaktan fazla belirgin görünüyor.
 - Performans yalnızca yazılımsal (SwiftShader) WebGL ile test edildi; gerçek GPU'da FPS ölçümü yapılmadı.

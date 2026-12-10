@@ -688,6 +688,27 @@ kbd {
   display: none;
 }
 
+/* last jump read-out, above the speed panel */
+.hud-jump {
+  position: absolute;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  padding: 8px 18px;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.hud-jump.bad {
+  color: #ffb3a8;
+}
+
 /* minimap */
 .minimap {
   position: absolute;
@@ -826,6 +847,32 @@ kbd {
   padding: 10px 12px;
   font-size: 12px;
   text-shadow: none;
+}
+
+.bigmap-jumps {
+  top: 14px;
+  left: 14px;
+  right: auto;
+  bottom: auto;
+  width: 300px;
+}
+
+.bigmap-jumps .race-row {
+  padding: 4px 0;
+}
+
+.jump-icon {
+  flex: none;
+  width: 14px;
+  height: 12px;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  background: #2b63d9;
+}
+.jump-icon.drop {
+  background: #e0a800;
+}
+.jump-icon.roller {
+  background: #6b8fd6;
 }
 
 .bigmap-races .title {

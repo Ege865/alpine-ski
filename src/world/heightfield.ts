@@ -3,7 +3,7 @@
  * distant mountain ranges use the same function, so the horizon is geographically continuous.
  */
 import { createNoiseSet, fbm, ridged, smoothstep, lerp, clamp, type NoiseSet } from './noise'
-import { FLAT_PADS, VILLAGE, LAKE, WORLD_SEED } from './layout'
+import { FLAT_PADS, VILLAGE, LAKE, WORLD_SEED, WORLD_HALF } from './layout'
 
 export class HeightFunction {
   private ns: NoiseSet
@@ -120,6 +120,11 @@ export class HeightFunction {
     // 4 octaves: the far mesh is sampled every ~80 m, finer ridges would only alias into spikes
     const r = ridged(n1, wx / 760, wz / 760, 4)
     h += (r - 0.35) * (22 + 360 * alpine + 900 * outside)
+    // Beyond the resort the ranges step down with distance (heights above ~2100 m are compressed
+    // to 12 % by 5.2 km out): the photographed backdrop ranges 30 km away then rise above them
+    // from the upper half of the resort instead of being walled in by 6 km peaks.
+    const k = 1 - 0.88 * smoothstep(WORLD_HALF, 5200, Math.max(Math.abs(x), Math.abs(z)))
+    if (h > 2100) h = 2100 + (h - 2100) * k
     return h
   }
 }

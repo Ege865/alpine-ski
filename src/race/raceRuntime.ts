@@ -4,6 +4,7 @@
  */
 import { getCourses, formatTime, type Course, type CourseLine } from './courses'
 import { useGame } from '../game/store'
+import { ghost } from './ghost'
 
 export const MISSED_GATE_PENALTY = 3 // seconds
 
@@ -66,6 +67,7 @@ export const race = {
 
   abort(reason: string) {
     if (this.state !== 'running') return
+    ghost.stop()
     useGame.getState().notify({ title: 'Yarış iptal edildi', text: `${this.course!.name}: ${reason}`, kind: 'warning' })
     this.state = 'idle'
     this.course = null
@@ -103,7 +105,10 @@ export const race = {
           this.missed = 0
           this.penalty = 0
           this.flash = ''
-          useGame.getState().notify({ title: c.name, text: 'Süre başladı — kapıların arasından geçin.', kind: 'info' })
+          ghost.start(c.id)
+          const gh = ghost.runs[c.id]
+          const ghostTxt = gh ? (ghost.enabled ? ` Hayalet: ${formatTime(gh.total)} (G ile gizle).` : ' Hayalet gizli (G ile göster).') : ''
+          useGame.getState().notify({ title: c.name, text: `Süre başladı — kapıların arasından geçin.${ghostTxt}`, kind: 'info' })
           return
         }
       }
@@ -125,9 +130,17 @@ export const race = {
       const g = c.gates[k]
       const lat = crossing(g, px, pz, cx, cz)
       if (lat === null || Math.abs(lat) > 45) continue
-      for (let m = this.next; m < k; m++) this.miss()
-      if (Math.abs(lat) <= g.hw) this.setFlash(`Kapı ${k + 1}/${c.gates.length}`)
-      else this.miss()
+      for (let m = this.next; m < k; m++) {
+        this.miss()
+        ghost.gate(m, this.time + this.penalty, false)
+      }
+      if (Math.abs(lat) <= g.hw) {
+        const d = ghost.gate(k, this.time + this.penalty, true)
+        this.setFlash(`Kapı ${k + 1}/${c.gates.length}${d !== null && ghost.enabled ? ` · ${formatDelta(d)}` : ''}`)
+      } else {
+        this.miss()
+        ghost.gate(k, this.time + this.penalty, false)
+      }
       this.next = k + 1
       break
     }
@@ -155,6 +168,7 @@ export const race = {
     } catch {
       /* ignore */
     }
+    const gh = ghost.finish(total, this.time, c.gates.length)
     const best = prev === null || total < prev
     this.lastResult = { course: c, time: this.time, penalty: this.penalty, missed: this.missed, total, best, previousBest: prev }
     this.state = 'finished'
@@ -163,6 +177,13 @@ export const race = {
       best ? (prev === null ? 'İlk derece!' : `Yeni rekor! (önceki ${formatTime(prev)})`) : `Rekor ${formatTime(prev!)} (+${(total - prev!).toFixed(2).replace('.', ',')} sn)`,
       this.missed ? `${this.missed} kapı kaçırıldı (+${this.penalty} sn)` : 'Tüm kapılar temiz',
     ]
+    if (gh.delta !== null) parts.push(`hayalete göre ${formatDelta(gh.delta)}`)
+    if (gh.saved) parts.push('yeni hayalet kaydedildi')
     useGame.getState().notify({ title: `Bitiş · ${formatTime(total)}`, text: `${c.name} — ${parts.join(' · ')}`, kind: 'discovery' })
   },
+}
+
+/** signed split, e.g. "−0,42 sn" (ahead) / "+1,07 sn" (behind) */
+export function formatDelta(d: number) {
+  return `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2).replace('.', ',')} sn`
 }

@@ -4,6 +4,7 @@ import { useGame } from '../game/store'
 import { telemetry } from '../game/runtime'
 import { getMapBase, drawMapLabels, worldToMap, MAP_SIZE } from './mapRender'
 import { DIFFICULTY_INFO, POIS } from '../world/layout'
+import { getWorld } from '../world/World'
 import { getCourses, startSpot, formatTime, DISCIPLINE_INFO } from '../race/courses'
 import { race } from '../race/raceRuntime'
 import { playerState } from '../player/Player'
@@ -47,6 +48,25 @@ export function BigMap() {
         g.fillStyle = '#b3121f'
         g.fillRect(0, -22, 16, 11)
         g.strokeRect(0, -22, 16, 11)
+        g.restore()
+      }
+      // snowpark kickers (blue wedge) and cliff drops (yellow warning triangle pointing downhill)
+      const F = getWorld().features
+      for (const f of [...F.kickers, ...F.drops]) {
+        const [fx, fy] = worldToMap(f.x + f.dx * 4, f.z + f.dz * 4)
+        g.save()
+        g.translate(fx * scale, fy * scale)
+        g.rotate(Math.atan2(f.dz, f.dx) - Math.PI / 2)
+        g.fillStyle = f.kind === 'drop' ? '#ffcc11' : '#2b63d9'
+        g.strokeStyle = '#111'
+        g.lineWidth = 1.5
+        g.beginPath()
+        g.moveTo(-7, -5)
+        g.lineTo(7, -5)
+        g.lineTo(0, 8)
+        g.closePath()
+        g.fill()
+        g.stroke()
         g.restore()
       }
       const [mx, my] = worldToMap(telemetry.x, telemetry.z)
@@ -94,6 +114,27 @@ export function BigMap() {
             Gizli yerler: {hiddenFound} / {hiddenTotal}
           </div>
         </div>
+        <div className="bigmap-races bigmap-jumps">
+          <div className="title">Rampalar ve droplar</div>
+          {jumpSpots().map((j) => (
+            <div className="race-row" key={j.id}>
+              <i className={`jump-icon ${j.kind}`} />
+              <div className="info">
+                <b>{j.name}</b>
+                <span>{j.info}</span>
+              </div>
+              <button
+                onClick={() => {
+                  race.abort('ışınlanıldı')
+                  playerState.teleport = j.spot
+                  setMapOpen(false)
+                }}
+              >
+                Git
+              </button>
+            </div>
+          ))}
+        </div>
         <div className="bigmap-races">
           <div className="title">Yarış parkurları</div>
           {getCourses().map((c) => {
@@ -127,4 +168,29 @@ export function BigMap() {
       </div>
     </div>
   )
+}
+
+/** jump areas listed on the map, with a spawn point uphill of each */
+function jumpSpots() {
+  const F = getWorld().features
+  const out: { id: string; kind: string; name: string; info: string; spot: { x: number; z: number; heading: number } }[] = []
+  const k0 = F.kickers[0]
+  if (k0) {
+    const [x, z] = F.toWorld(k0, -45, 0)
+    out.push({
+      id: 'park', kind: 'kicker', name: 'Snowpark · Panorama Kuşağı',
+      info: `${F.kickers.length} masa rampa (${F.kickers.map((k) => k.size).join(' · ')}), dudak ${F.kickers.map((k) => k.H.toFixed(1).replace('.', ',')).join(' / ')} m`,
+      spot: { x, z, heading: Math.atan2(k0.dx, k0.dz) },
+    })
+  }
+  const r0 = F.rollers[0]
+  if (r0) {
+    const [x, z] = F.toWorld(r0, -35, 0)
+    out.push({ id: 'rollers', kind: 'roller', name: 'Dalgalar · Bağlantı', info: `${r0.count} dalga, ${r0.A.toFixed(1).replace('.', ',')} m`, spot: { x, z, heading: Math.atan2(r0.dx, r0.dz) } })
+  }
+  for (const d of F.drops) {
+    const [x, z] = F.toWorld(d, -d.L - 6, 0)
+    out.push({ id: d.id, kind: 'drop', name: `${d.name}`, info: `Drop ${String(d.H).replace('.', ',')} m · iniş ${Math.round(d.slopeDeg)}°`, spot: { x, z, heading: Math.atan2(d.dx, d.dz) } })
+  }
+  return out
 }

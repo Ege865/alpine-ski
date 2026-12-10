@@ -55,6 +55,7 @@ export function HUD() {
   const raceBest = useRef<HTMLElement>(null)
   const raceFlash = useRef<HTMLDivElement>(null)
   const raceHint = useRef<HTMLDivElement>(null)
+  const jumpRef = useRef<HTMLDivElement>(null)
   const showFps = useGame((s) => s.settings.showFps)
   const cameraMode = useGame((s) => s.cameraMode)
 
@@ -136,6 +137,19 @@ export function HUD() {
           : r.lastResult!.best ? (r.lastResult!.previousBest === null ? 'İLK DERECE' : 'YENİ REKOR') : 'BİTİŞ'
       }
       if (raceHint.current && raceHint.current.textContent !== r.hint) raceHint.current.textContent = r.hint
+
+      // last jump
+      if (jumpRef.current) {
+        const j = t.jump
+        const age = performance.now() - j.at
+        const show = age < 3200
+        jumpRef.current.style.opacity = show ? String(Math.min(1, (3200 - age) / 500)) : '0'
+        if (show) {
+          const txt = `${j.clean ? 'Uçuş' : 'Düşüş'} · ${j.air.toFixed(1).replace('.', ',')} sn · ${Math.round(j.dist)} m · yükseklik ${j.height.toFixed(1).replace('.', ',')} m`
+          if (jumpRef.current.textContent !== txt) jumpRef.current.textContent = txt
+          jumpRef.current.classList.toggle('bad', !j.clean)
+        }
+      }
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
@@ -184,6 +198,7 @@ export function HUD() {
         <div className="race-flash" ref={raceFlash} />
       </div>
       <div className="hud-race-hint" ref={raceHint} />
+      <div className="hud-jump tabular" ref={jumpRef} style={{ opacity: 0 }} />
 
       <div className="hud-warning" ref={warnRef} style={{ display: 'none' }}>
         Resort sınırına yaklaşıyorsunuz
@@ -223,7 +238,7 @@ export function HUD() {
 
       {cameraMode === 'first' && <div className="crosshair-fp" />}
       <div className="hud-hint">
-        <kbd>M</kbd> Harita &nbsp; <kbd>C</kbd> Kamera &nbsp; <kbd>ESC</kbd> Menü
+        <kbd>M</kbd> Harita &nbsp; <kbd>C</kbd> Kamera &nbsp; <kbd>G</kbd> Hayalet &nbsp; <kbd>ESC</kbd> Menü
       </div>
       {showFps && <div className="hud-fps tabular" ref={fpsRef} />}
     </div>

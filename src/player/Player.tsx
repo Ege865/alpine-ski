@@ -6,7 +6,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { SkierBody, type SkiControls } from '../physics/skiPhysics'
-import { SkierModel } from './SkierModel'
+import { SkierModel, createRagdollFrame, type RagdollFrame } from './SkierModel'
+import { Ragdoll, P as RP, N_PARTICLES } from '../physics/ragdoll'
 import { defaultPose, type SkierRig } from './pose'
 import { getWorld } from '../world/World'
 import { input } from '../game/input'
@@ -16,8 +17,11 @@ import { liftRuntime, type RideState, type BoardOption } from '../lifts/liftRunt
 import { trackFeed, trackControl } from '../effects/SkiTracks'
 import { emitSnow } from '../effects/SnowSpray'
 import { POIS, START_POS, START_TARGET, PLAY_LIMIT } from '../world/layout'
+import { race } from '../race/raceRuntime'
+import { ghost } from '../race/ghost'
 
 const FIXED_DT = 1 / 120
+const GETUP_TIME = 1.25
 
 export const playerState = {
   ride: null as RideState | null,
@@ -32,15 +36,27 @@ export const playerState = {
 
 export function Player() {
   const world = getWorld()
-  const rig: SkierRig = useMemo(() => new SkierModel(), [])
+  const model = useMemo(() => new SkierModel(), [])
+  const rig: SkierRig = model
+  const rag = useMemo(() => new Ragdoll(), [])
+  const ragFrame = useMemo(() => createRagdollFrame(), [])
+  /** none: animated skier · falling: ragdoll simulating · getup: blending back to the skis */
+  const ragState = useRef<{ phase: 'none' | 'falling' | 'getup'; t: number; impactCool: number }>({ phase: 'none', t: 0, impactCool: 0 })
   const body = useMemo(() => new SkierBody(), [])
   const pose = useMemo(() => defaultPose(), [])
   const root = useRef<THREE.Group>(null)
   const sessionId = useGame((s) => s.sessionId)
   const cameraMode = useGame((s) => s.cameraMode)
-  const sim = useRef({ acc: 0, jumpQueued: false, sprayAcc: 0, discoverT: 0, lastTowerS: -1 })
+  const sim = useRef({ acc: 0, jumpQueued: false, sprayAcc: 0, discoverT: 0, lastTowerS: -1, air: 0, airPeak: 0, airX: 0, airZ: 0, wasAir: false })
+
+  const endRagdoll = () => {
+    ragState.current.phase = 'none'
+    rag.active = false
+    model.override = null
+  }
 
   const resetToStart = () => {
+    endRagdoll()
     const heading = Math.atan2(START_TARGET[0] - START_POS[0], START_TARGET[1] - START_POS[1])
     body.reset(START_POS[0], START_POS[1], heading, world)
     playerState.ride = null
@@ -57,6 +73,44 @@ export function Player() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId])
 
+  /** hand the body over to the ragdoll, from the pose drawn last frame */
+  const startRagdoll = (reason: string) => {
+    const r = root.current
+    if (!r) return
+    r.updateMatrixWorld()
+    model.ragdollPoints(_pts, _skiUp)
+    // the body has moved on since that frame (several physics steps per frame)
+    const shift = _a.subVectors(body.pos, r.position)
+    for (const p of _pts) p.add(shift)
+    const v0 = body.preStepVel
+    const fwd = _b.set(Math.sin(body.heading), 0, Math.cos(body.heading))
+    const left = _c.set(Math.cos(body.heading), 0, -Math.sin(body.heading))
+    const side = Math.random() < 0.5 ? -1 : 1
+    const upper: number[] = [RP.chest, RP.neck, RP.head, RP.shL, RP.shR, RP.elL, RP.elR, RP.handL, RP.handR]
+    const lower: number[] = [RP.kneeL, RP.kneeR, RP.ankleL, RP.ankleR, RP.tipL, RP.tailL, RP.tipR, RP.tailR]
+    for (let i = 0; i < N_PARTICLES; i++) {
+      const v = _vels[i].copy(v0)
+      const up = upper.includes(i), lo = lower.includes(i)
+      if (reason === 'Çarpışma' || reason === 'Kayaya çarpma') {
+        // the skis stop at the obstacle, the upper body carries on over it
+        if (lo) v.multiplyScalar(0.25)
+        if (up) v.addScaledVector(fwd, 0.5).y += 1.2
+      } else if (reason === 'Dengesiz iniş') {
+        // skis land crossed to the travel: the body is thrown sideways
+        if (up) v.addScaledVector(left, 3.2 * side).y += 0.6
+        if (lo) v.addScaledVector(left, -0.8 * side)
+      } else {
+        // hard landing: the legs buckle and the upper body pitches over
+        if (up) v.addScaledVector(fwd, 1.6).addScaledVector(left, (Math.random() - 0.5) * 2.4)
+        if (lo) v.multiplyScalar(0.85)
+      }
+    }
+    rag.start(_pts, _vels, _skiUp, FIXED_DT)
+    const st = ragState.current
+    st.phase = 'falling'
+    st.t = 0
+  }
+
   useEffect(() => {
     body.onLanding = (impact) => {
       telemetry.landingImpact = Math.min(1, impact / 10)
@@ -68,6 +122,15 @@ export function Player() {
       emitSnow(140, body.pos, new THREE.Vector3(0, 2, 0).addScaledVector(body.vel, 0.4), 4, 0.45, 1.6)
       pose.fallSide = Math.random() < 0.5 ? -1 : 1
       useGame.getState().notify({ title: 'Düştünüz', text: `${reason} — birkaç saniye içinde ayağa kalkacaksınız.`, kind: 'warning' })
+      startRagdoll(reason)
+    }
+    rag.onImpact = (e) => {
+      const st = ragState.current
+      if (st.impactCool > 0) return
+      st.impactCool = 0.12
+      emitSnow(Math.min(60, e.speed * 8), e.pos, new THREE.Vector3(0, 1 + e.speed * 0.15, 0), 1.5 + e.speed * 0.2, 0.3, 1.1)
+      events.emit({ type: 'land', impact: e.speed })
+      telemetry.landingImpact = Math.min(1, e.speed / 8)
     }
     body.onCollide = (speed) => {
       telemetry.collisionImpact = Math.min(1, speed / 8)
@@ -75,6 +138,10 @@ export function Player() {
     }
     body.onJump = () => events.emit({ type: 'jump' })
   }, [body, pose])
+
+  useEffect(() => {
+    if (import.meta.env.DEV) (window as unknown as { __player: unknown }).__player = { body, rag, ragState: ragState.current, model, world }
+  }, [body, rag, model, world])
 
   useEffect(() => {
     rig.setFirstPerson(cameraMode === 'first')
@@ -104,11 +171,16 @@ export function Player() {
         const tp = playerState.teleport
         playerState.teleport = null
         playerState.ride = null
+        endRagdoll()
         body.reset(tp.x, tp.z, tp.heading, world)
         trackFeed.points = null
       }
       if (input.consume('camera')) g.toggleCamera()
       if (input.consume('map')) g.setMapOpen(!g.mapOpen)
+      if (input.consume('ghost')) {
+        const on = ghost.toggle()
+        g.notify({ title: on ? 'Hayalet açık' : 'Hayalet kapalı', text: on ? 'Yarışlarda en iyi derecen saydam bir kayakçı olarak gösterilir.' : 'Yarış hayaleti gizlendi (G ile tekrar aç).', kind: 'info' })
+      }
       if (input.consume('jump')) s.jumpQueued = true
     }
 
@@ -183,11 +255,63 @@ export function Player() {
         s.acc += dt
         let steps = 0
         while (s.acc >= FIXED_DT && steps < 16) {
+          const st = ragState.current
+          st.impactCool = Math.max(0, st.impactCool - FIXED_DT)
+          if (st.phase !== 'none') {
+            // ragdoll owns the body: the root follows the pelvis
+            s.acc -= FIXED_DT
+            steps++
+            if (st.phase === 'falling') {
+              rag.step(FIXED_DT, world)
+              const pel = rag.get(RP.pelvis, _a)
+              const before = _b.copy(body.pos)
+              body.pos.set(pel.x, world.height(pel.x, pel.z), pel.z)
+              rag.velocity(RP.pelvis, FIXED_DT, body.vel)
+              telemetry.distance += Math.hypot(body.pos.x - before.x, body.pos.z - before.z)
+              if (rag.settled) {
+                // get up across the fall line where the pelvis came to rest
+                const heading = SkierBody.acrossFallLine(pel.x, pel.z, body.heading, world)
+                body.pos.set(pel.x, world.height(pel.x, pel.z), pel.z)
+                body.vel.set(0, 0, 0)
+                body.heading = heading
+                st.phase = 'getup'
+                st.t = 0
+              }
+            } else {
+              st.t += FIXED_DT
+              if (st.t >= GETUP_TIME) {
+                body.standUp(body.pos.x, body.pos.z, body.heading, world)
+                endRagdoll()
+              }
+            }
+            continue
+          }
           controls.jump = s.jumpQueued && body.mode === 'skiing'
           if (controls.jump) s.jumpQueued = false
           const before = body.pos.clone()
           body.step(FIXED_DT, controls, world)
           telemetry.distance += Math.hypot(body.pos.x - before.x, body.pos.z - before.z)
+          // jump statistics: take-off point, air time, peak height above the ground
+          const inAir = body.mode === 'airborne'
+          if (inAir && !s.wasAir) {
+            s.air = 0
+            s.airPeak = 0
+            s.airX = before.x
+            s.airZ = before.z
+          }
+          if (inAir) {
+            s.air += FIXED_DT
+            s.airPeak = Math.max(s.airPeak, body.pos.y - world.height(body.pos.x, body.pos.z))
+          } else if (s.wasAir && s.air > 0.45) {
+            const j = telemetry.jump
+            j.air = s.air
+            j.dist = Math.hypot(body.pos.x - s.airX, body.pos.z - s.airZ)
+            j.height = s.airPeak
+            j.clean = body.mode !== 'fallen'
+            j.at = performance.now()
+            telemetry.lastAirTime = s.air
+          }
+          s.wasAir = inAir
           s.acc -= FIXED_DT
           steps++
         }
@@ -226,7 +350,7 @@ export function Player() {
       if (body.polePlant > pose.polePlant + 0.5) pose.plantSide = body.lastTurnSign
       pose.polePlant = body.polePlant
       pose.air += ((body.mode === 'airborne' ? 1 : 0) - pose.air) * Math.min(1, dt * 6)
-      pose.fallen += ((body.mode === 'fallen' ? 1 : 0) - pose.fallen) * Math.min(1, dt * (body.mode === 'fallen' ? 7 : 2.5))
+      pose.fallen = 0
       pose.speed = body.speed
       telemetry.mode = body.mode
     }
@@ -237,8 +361,15 @@ export function Player() {
       r.position.copy(body.pos)
       r.rotation.set(0, body.heading, 0)
       if (ride && ride.phase === 'riding') r.rotation.set(0, body.heading, 0)
-      rig.update(pose, dt)
       r.updateMatrixWorld()
+      const st = ragState.current
+      if (st.phase !== 'none' && !ride) {
+        buildFrame(rag, r.matrixWorld, ragFrame, world)
+        const w = st.phase === 'falling' ? 1 : 1 - smooth01(st.t / GETUP_TIME)
+        model.override = { frame: ragFrame, w }
+      } else model.override = null
+      rig.update(pose, dt)
+      if (race.state === 'running' && !ride) ghost.capture(race.time, r.position.x, r.position.y, r.position.z, body.heading, pose, model.override?.w ?? 0)
       playerState.rootQuat.copy(r.quaternion)
       playerState.eyeWorld.copy(rig.eye).applyMatrix4(r.matrixWorld)
     }
@@ -330,6 +461,51 @@ export function Player() {
 }
 
 const _seat = new THREE.Vector3()
+const _pts = Array.from({ length: N_PARTICLES }, () => new THREE.Vector3())
+const _vels = Array.from({ length: N_PARTICLES }, () => new THREE.Vector3())
+const _skiUp: [THREE.Vector3, THREE.Vector3] = [new THREE.Vector3(), new THREE.Vector3()]
+const _inv = new THREE.Matrix4()
+const _rq = new THREE.Quaternion()
+const _m3 = new THREE.Matrix4()
+const _f = new THREE.Vector3(), _u = new THREE.Vector3(), _l = new THREE.Vector3(), _ctr = new THREE.Vector3()
+
+function smooth01(t: number) {
+  const k = Math.min(1, Math.max(0, t))
+  return k * k * (3 - 2 * k)
+}
+
+/** ragdoll particles (world) → root-space frame for the skinned model */
+function buildFrame(rag: Ragdoll, rootMatrix: THREE.Matrix4, F: RagdollFrame, world: ReturnType<typeof getWorld>) {
+  void world
+  _inv.copy(rootMatrix).invert()
+  _rq.setFromRotationMatrix(_inv)
+  const J = F.J
+  const map: [keyof typeof J, number][] = [
+    ['pelvis', RP.pelvis], ['waist', RP.waist], ['chest', RP.chest], ['neck', RP.neck], ['head', RP.head],
+    ['shL', RP.shL], ['shR', RP.shR], ['elL', RP.elL], ['elR', RP.elR], ['handL', RP.handL], ['handR', RP.handR],
+    ['hipL', RP.hipL], ['hipR', RP.hipR], ['kneeL', RP.kneeL], ['kneeR', RP.kneeR], ['ankleL', RP.ankleL], ['ankleR', RP.ankleR],
+    ['tipL', RP.poleL], ['tipR', RP.poleR],
+  ]
+  for (const [k, i] of map) rag.get(i, J[k] as THREE.Vector3).applyMatrix4(_inv)
+  F.leftLower.subVectors(J.hipL, J.hipR).normalize()
+  F.leftUpper.subVectors(J.shL, J.shR).normalize()
+  J.left.copy(F.leftUpper)
+  J.hipsUp.subVectors(J.waist, J.pelvis).normalize()
+  J.spine.subVectors(J.neck, J.waist).normalize()
+  // head: up along the neck, ears level with the shoulders
+  _u.subVectors(J.head, J.neck).normalize()
+  _l.copy(F.leftUpper).addScaledVector(_u, -F.leftUpper.dot(_u)).normalize()
+  _f.crossVectors(_l, _u)
+  F.headQ.setFromRotationMatrix(_m3.makeBasis(_l, _u, _f))
+  for (const s of [0, 1] as const) {
+    rag.skiFrame(s, _ctr, _f, _u)
+    _l.crossVectors(_u, _f).normalize()
+    _u.crossVectors(_f, _l)
+    const q = F.skiQuat[s].setFromRotationMatrix(_m3.makeBasis(_l, _u, _f))
+    q.premultiply(_rq)
+    F.skiPos[s].copy(_ctr).applyMatrix4(_inv)
+  }
+}
 const _a = new THREE.Vector3()
 const _b = new THREE.Vector3()
 const _c = new THREE.Vector3()

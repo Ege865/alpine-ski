@@ -30,6 +30,8 @@ export const telemetry = {
   edge: 0, // signed edge angle (rad)
   airTime: 0,
   lastAirTime: 0,
+  /** last completed jump: air time (s), distance (m), max height above ground (m), clock (ms) */
+  jump: { air: 0, dist: 0, height: 0, at: -1e9, clean: true },
   tuck: false,
   braking: false,
   landingImpact: 0, // set on landing, decays

@@ -26,6 +26,7 @@ const G = 9.81
 const MASS = 80
 const AIR_RHO = 1.0 // thin alpine air
 const SKIER_RADIUS = 0.38
+const WALL_TAN = 1.5 // rises steeper than ~56° stop the skier
 
 const _g = new THREE.Vector3()
 const _f = new THREE.Vector3()
@@ -37,6 +38,8 @@ const _q = new THREE.Quaternion()
 export class SkierBody {
   pos = new THREE.Vector3()
   vel = new THREE.Vector3()
+  /** velocity at the start of the last step (before any impact in it) */
+  preStepVel = new THREE.Vector3()
   normal = new THREE.Vector3(0, 1, 0)
   heading = 0 // yaw; ski forward = (sin h, 0, cos h)
   mode: BodyMode = 'skiing'
@@ -88,6 +91,7 @@ export class SkierBody {
   }
 
   step(dt: number, c: SkiControls, world: World) {
+    this.preStepVel.copy(this.vel)
     this.polePlant = Math.max(0, this.polePlant - dt * 2.5)
     if (this.mode === 'fallen') return this.stepFallen(dt, world)
 
@@ -221,19 +225,34 @@ export class SkierBody {
 
     // --- integrate and follow terrain ------------------------------------------------------------
     const speedBefore = this.vel.length()
+    const ox = this.pos.x, oz = this.pos.z, oy = this.pos.y
     this.pos.addScaledVector(this.vel, dt)
     this.collide(world)
-    const h = world.height(this.pos.x, this.pos.z)
+    let h = world.height(this.pos.x, this.pos.z)
+    const run = Math.hypot(this.pos.x - ox, this.pos.z - oz)
+    if (h - oy > 0.04 && h - oy > run * WALL_TAN) {
+      // the ground ahead rises steeper than a skier can climb (cliff face, side of a drop): a wall
+      this.hitWall(ox, oz, oy, world)
+      h = world.height(this.pos.x, this.pos.z)
+    }
     const gap = this.pos.y - h
-    if (gap > 0.1 && speedBefore > 5) {
+    if ((gap > 0.1 && speedBefore > 5) || gap > 0.35) {
       // terrain falls away faster than the tangent path: take off
       this.mode = 'airborne'
       this.airTime = 0
       return
     }
-    this.pos.y = h
     const n2 = world.normal(this.pos.x, this.pos.z, _n2)
     const into = this.vel.dot(n2)
+    // convex lip / crest: the surface turns away faster than gravity can hold the skier on it
+    // (v²/R > g·cos θ  ⇔  per-step normal velocity > g·n·dt) – leave the ground with full velocity
+    if (into > G * n2.y * dt * 1.5 + 0.04 && speedBefore > 3) {
+      this.pos.y = Math.max(this.pos.y, h + 0.005)
+      this.mode = 'airborne'
+      this.airTime = 0
+      return
+    }
+    this.pos.y = h
     this.vel.addScaledVector(n2, -into)
     // concave transitions redirect motion without losing speed (normal force does no work)
     const sp = this.vel.length()
@@ -275,8 +294,11 @@ export class SkierBody {
       this.mode = 'skiing'
       const airTime = this.airTime
       this.airTime = 0
-      if (impact > 12.5 || (align < 0.35 && hs > 6) || (impact > 9 && this.tuck > 0.5)) {
-        this.fall(impact > 12.5 ? 'Sert iniş' : 'Dengesiz iniş')
+      // deep off-piste snow cushions a landing far better than a hard groomed run
+      const powder = 1 - world.groomed(this.pos.x, this.pos.z)
+      const limit = 12.5 + powder * 3.5
+      if (impact > limit || (align < 0.35 && hs > 6) || (impact > 9 + powder * 2 && this.tuck > 0.5)) {
+        this.fall(impact > limit ? 'Sert iniş' : 'Dengesiz iniş')
         return
       }
       if (align < 0.7 && hs > 4) {
@@ -322,6 +344,48 @@ export class SkierBody {
       this.edge = 0
       this.steer = 0
     }
+  }
+
+  /** stop against a near-vertical rise in the terrain: step back and lose the inward velocity */
+  private hitWall(ox: number, oz: number, oy: number, world: World) {
+    const e = 0.25
+    const gx = world.height(this.pos.x + e, this.pos.z) - world.height(this.pos.x - e, this.pos.z)
+    const gz = world.height(this.pos.x, this.pos.z + e) - world.height(this.pos.x, this.pos.z - e)
+    const gl = Math.hypot(gx, gz) || 1
+    const nx = -gx / gl, nz = -gz / gl // horizontal normal pointing away from the wall
+    this.pos.set(ox, oy, oz)
+    const vn = this.vel.x * nx + this.vel.z * nz
+    if (vn < 0) {
+      this.vel.x -= nx * vn * 1.2
+      this.vel.z -= nz * vn * 1.2
+      this.vel.multiplyScalar(0.85)
+      this.onCollide(-vn)
+      if (-vn > 6.5) this.fall('Kayaya çarpma')
+    }
+  }
+
+  /** back on the skis after a fall (the ragdoll decides where and when) */
+  standUp(x: number, z: number, heading: number, world: World) {
+    this.pos.set(x, world.height(x, z), z)
+    this.vel.set(0, 0, 0)
+    this.heading = heading
+    this.mode = 'skiing'
+    this.crouch = 0.55
+    this.edge = 0
+    this.steer = 0
+    this.skid = 0
+    this.carve = 0
+    this.skidAngle = 0
+    this.airTime = 0
+    world.normal(x, z, this.normal)
+  }
+
+  /** heading across the fall line at (x, z), the side closest to `current` */
+  static acrossFallLine(x: number, z: number, current: number, world: World) {
+    const n = world.normal(x, z, _tmp)
+    const across = Math.atan2(-n.x, -n.z) + Math.PI / 2
+    const alt = across + Math.PI
+    return Math.abs(angleDiff(current, across)) < Math.abs(angleDiff(current, alt)) ? across : alt
   }
 
   fall(reason: string) {

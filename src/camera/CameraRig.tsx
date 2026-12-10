@@ -52,6 +52,15 @@ export function CameraRig() {
     const s = st.current
     const g = useGame.getState()
     const cam = camera as THREE.PerspectiveCamera
+    // dev-only fixed camera for automated screenshots: window.__camOverride = { pos: [x,y,z], look: [x,y,z] }
+    if (import.meta.env.DEV) {
+      const o = (window as unknown as { __camOverride?: { pos: number[]; look: number[] } }).__camOverride
+      if (o) {
+        cam.position.set(o.pos[0], o.pos[1], o.pos[2])
+        cam.lookAt(o.look[0], o.look[1], o.look[2])
+        return
+      }
+    }
     const ride = playerState.ride
     const speed = focus.velocity.length()
 

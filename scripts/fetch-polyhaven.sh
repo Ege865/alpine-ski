@@ -9,7 +9,7 @@ OUT=public/assets/polyhaven
 SRC=assets-src/polyhaven # raw scanned models (high poly); scripts/prepare-rocks.mjs writes the game LODs
 
 TEXTURES=(
-  snow_02 dry_riverbed_rock
+  snow_02 dry_riverbed_rock cliff_side
   weathered_planks wood_planks plastered_wall stone_wall roof_slates_02 concrete_wall_004
   denim_fabric jersey_melange fabric_leather_02
 )

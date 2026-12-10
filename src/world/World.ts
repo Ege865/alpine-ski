@@ -5,6 +5,7 @@
 import * as THREE from 'three'
 import { GRID_N, GRID_RES, WORLD_HALF, PISTES, type PisteDef, PLAY_LIMIT } from './layout'
 import { SURF_N, SURF_RES, type WorldData, TREE_STRIDE, ROCK_STRIDE } from './worldgen'
+import { FeatureSet } from './features'
 
 export interface CircleCollider {
   kind: 'circle'
@@ -36,6 +37,8 @@ export class World {
   readonly rocks: Float32Array
   readonly far: Float32Array
   readonly surfaceTexture: THREE.DataTexture
+  /** kickers, rollers and cliff drops layered on top of the heightfield */
+  readonly features: FeatureSet
   private grid: Collider[][] = []
   private pisteById = new Map<number, PisteDef>()
 
@@ -43,10 +46,12 @@ export class World {
     this.heights = d.heights
     this.surface = d.surface
     this.pisteGrid = d.pisteId
-    this.trees = d.trees
-    this.rocks = d.rocks
     this.far = d.far
     for (const p of PISTES) this.pisteById.set(p.id, p)
+    this.features = new FeatureSet((x, z) => this.heightRaw(x, z))
+    // clear trees and rocks off the features and the drop landings
+    this.trees = filterOut(d.trees, TREE_STRIDE, (x, z) => this.features.occupied(x, z, 3))
+    this.rocks = filterOut(d.rocks, ROCK_STRIDE, (x, z) => this.features.occupied(x, z, 2))
 
     const tex = new THREE.DataTexture(this.surface, SURF_N, SURF_N, THREE.RGBAFormat, THREE.UnsignedByteType)
     tex.magFilter = THREE.LinearFilter
@@ -103,8 +108,13 @@ export class World {
     return out
   }
 
-  /** Height exactly matching the rendered (finest LOD) triangulation. */
+  /** Height of the walkable surface: terrain (finest LOD triangulation) plus built features. */
   height(x: number, z: number): number {
+    return this.heightRaw(x, z) + this.features.bump(x, z)
+  }
+
+  /** Terrain only, exactly matching the rendered (finest LOD) triangulation. */
+  heightRaw(x: number, z: number): number {
     const N = GRID_N
     const gx = Math.min(N - 1.0001, Math.max(0, (x + WORLD_HALF) / GRID_RES))
     const gz = Math.min(N - 1.0001, Math.max(0, (z + WORLD_HALF) / GRID_RES))
@@ -118,15 +128,25 @@ export class World {
     return h00 + fz * (h01 - h00) + fx * (h11 - h01)
   }
 
-  /** Smooth surface normal (bilinear interpolation of vertex normals). */
+  /** Smooth surface normal (terrain: bilinear vertex normals; features: their exact gradient). */
   normal(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
     const e = GRID_RES
-    const dx = (this.heightSmooth(x + e, z) - this.heightSmooth(x - e, z)) / (2 * e)
-    const dz = (this.heightSmooth(x, z + e) - this.heightSmooth(x, z - e)) / (2 * e)
+    let dx = (this.smoothRaw(x + e, z) - this.smoothRaw(x - e, z)) / (2 * e)
+    let dz = (this.smoothRaw(x, z + e) - this.smoothRaw(x, z - e)) / (2 * e)
+    const F = this.features
+    if (F.bump(x, z) > 0 || F.bump(x + 0.3, z) > 0 || F.bump(x - 0.3, z) > 0 || F.bump(x, z + 0.3) > 0 || F.bump(x, z - 0.3) > 0) {
+      const k = 0.06
+      dx += (F.bump(x + k, z) - F.bump(x - k, z)) / (2 * k)
+      dz += (F.bump(x, z + k) - F.bump(x, z - k)) / (2 * k)
+    }
     return out.set(-dx, 1, -dz).normalize()
   }
 
   heightSmooth(x: number, z: number): number {
+    return this.smoothRaw(x, z) + this.features.bump(x, z)
+  }
+
+  private smoothRaw(x: number, z: number): number {
     const N = GRID_N
     const gx = Math.min(N - 1.0001, Math.max(0, (x + WORLD_HALF) / GRID_RES))
     const gz = Math.min(N - 1.0001, Math.max(0, (z + WORLD_HALF) / GRID_RES))
@@ -168,6 +188,12 @@ export class World {
   inBounds(x: number, z: number) {
     return Math.abs(x) < PLAY_LIMIT && Math.abs(z) < PLAY_LIMIT
   }
+}
+
+function filterOut(arr: Float32Array, stride: number, reject: (x: number, z: number) => boolean) {
+  const keep: number[] = []
+  for (let i = 0; i < arr.length; i += stride) if (!reject(arr[i], arr[i + 2])) for (let k = 0; k < stride; k++) keep.push(arr[i + k])
+  return keep.length === arr.length ? arr : new Float32Array(keep)
 }
 
 let current: World | null = null

@@ -18,6 +18,12 @@ export interface TerrainUniforms {
   uSnowN: { value: THREE.Texture | null }
   uRock: { value: THREE.Texture | null }
   uRockN: { value: THREE.Texture | null }
+  /** layered cliff rock for steep walls (Poly Haven cliff_side; falls back to uRock) */
+  uCliff: { value: THREE.Texture | null }
+  uCliffN: { value: THREE.Texture | null }
+  /** 1 for the distant ranges: stronger procedural crag relief, alpine snow line */
+  uFar: { value: number }
+  uCrag: { value: THREE.Texture | null }
   uSunDir: { value: THREE.Vector3 }
   uSunColor: { value: THREE.Color }
   uForestFade: { value: THREE.Vector2 }
@@ -25,11 +31,73 @@ export interface TerrainUniforms {
   uFlatten: { value: number }
 }
 
+let crag: THREE.DataTexture | null = null
+/**
+ * Tiling ridged relief (sharp rock ribs and gullies) stored as its normalised slope: R = d/dx,
+ * G = d/dz. Sampled at three wavelengths it gives steep terrain crag detail far below the mesh
+ * resolution for three texture reads instead of per-pixel noise.
+ */
+function cragTexture() {
+  if (crag) return crag
+  const N = 256
+  const hash = (x: number, y: number) => {
+    let h = (x * 374761393 + y * 668265263) | 0
+    h = Math.imul(h ^ (h >>> 13), 1274126177)
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967295
+  }
+  const vnoise = (x: number, y: number, period: number) => {
+    const xi = Math.floor(x), yi = Math.floor(y)
+    const fx = x - xi, fy = y - yi
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy)
+    const w = (v: number) => ((v % period) + period) % period
+    const a = hash(w(xi), w(yi)), b = hash(w(xi + 1), w(yi)), c = hash(w(xi), w(yi + 1)), d = hash(w(xi + 1), w(yi + 1))
+    return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy
+  }
+  const h = new Float32Array(N * N)
+  for (let j = 0; j < N; j++)
+    for (let i = 0; i < N; i++) {
+      let s = 0, amp = 0.5, period = 6
+      for (let o = 0; o < 5; o++) {
+        const n = 1 - Math.abs(vnoise((i / N) * period + o * 17, (j / N) * period + o * 5, period) * 2 - 1)
+        s += amp * n * n
+        amp *= 0.5
+        period *= 2
+      }
+      h[j * N + i] = s
+    }
+  const g = new Float32Array(N * N * 2)
+  let max = 0
+  for (let j = 0; j < N; j++)
+    for (let i = 0; i < N; i++) {
+      const at = (x: number, y: number) => h[((y + N) % N) * N + ((x + N) % N)]
+      const gx = (at(i + 1, j) - at(i - 1, j)) * N * 0.5
+      const gz = (at(i, j + 1) - at(i, j - 1)) * N * 0.5
+      g[(j * N + i) * 2] = gx
+      g[(j * N + i) * 2 + 1] = gz
+      max = Math.max(max, Math.abs(gx), Math.abs(gz))
+    }
+  const data = new Uint8Array(N * N * 4)
+  for (let k = 0; k < N * N; k++) {
+    data[k * 4] = Math.round((0.5 + 0.5 * (g[k * 2] / max)) * 255)
+    data[k * 4 + 1] = Math.round((0.5 + 0.5 * (g[k * 2 + 1] / max)) * 255)
+    data[k * 4 + 2] = Math.round((h[k] / 1.0) * 255)
+    data[k * 4 + 3] = 255
+  }
+  crag = new THREE.DataTexture(data, N, N, THREE.RGBAFormat)
+  crag.wrapS = crag.wrapT = THREE.RepeatWrapping
+  crag.magFilter = THREE.LinearFilter
+  crag.minFilter = THREE.LinearMipmapLinearFilter
+  crag.generateMipmaps = true
+  crag.needsUpdate = true
+  return crag
+}
+
 export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: boolean } = {}) {
   // real scanned rock / snow (CC0, Poly Haven) when available, procedural otherwise
   const phRock = phSet('dry_riverbed_rock')
   const phSnow = phSet('snow_02')
   const rock = phRock ?? makeRock()
+  const cliff = phSet('cliff_side') ?? rock
   const detail = makeSnowDetailNormal()
   const uniforms: TerrainUniforms = {
     uSurface: { value: surface },
@@ -37,6 +105,10 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
     uSnowN: { value: phSnow ? phSnow.normalMap : detail },
     uRock: { value: rock.map },
     uRockN: { value: rock.normalMap },
+    uCliff: { value: cliff.map },
+    uCliffN: { value: cliff.normalMap },
+    uFar: { value: 0 },
+    uCrag: { value: cragTexture() },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunColor: { value: new THREE.Color(1, 1, 1) },
     uForestFade: { value: new THREE.Vector2(700, 1100) },
@@ -74,6 +146,9 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
         uniform sampler2D uSnowN;
         uniform sampler2D uRock;
         uniform sampler2D uRockN;
+        uniform sampler2D uCliff;
+        uniform sampler2D uCliffN;
+        uniform float uFar;
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform vec2 uForestFade;
@@ -90,8 +165,11 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
           vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(tHash(i), tHash(i + vec2(1,0)), u.x), mix(tHash(i + vec2(0,1)), tHash(i + vec2(1,1)), u.x), u.y);
         }
+        uniform sampler2D uCrag;
+        // slope (dh/dx, dh/dz) of a tiling ridged relief of the given wavelength (metres)
+        vec2 crag(vec2 p, float scale) { return texture2D(uCrag, p / scale).rg * 2.0 - 1.0; }
         // shared terrain shading terms
-        float gRock; float gGroom; float gRough; vec3 gDetailN; float gDist;`,
+        float gRock; float gGroom; float gRough; vec3 gDetailN; float gDist; vec3 gPN;`,
       )
       .replace(
         '#include <color_fragment>',
@@ -107,8 +185,23 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
           float n3 = tNoise(vWPos.xz * 0.012 + 7.0);
 
           gGroom = surf.r;
-          // rock shows on steep faces, snow sticks in hollows; never on groomed runs
-          float rockT = slope + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.07 - uFreshSnow * 0.06;
+
+          // crag relief: ribs, gullies and buttresses far below the mesh resolution. Faded in with
+          // distance (near the skier the real geometry and the scanned normal maps carry the detail)
+          // and only on steep ground, so pistes and meadows stay smooth.
+          float steep = smoothstep(0.08, 0.32, slope);
+          float cragW = steep * mix(smoothstep(40.0, 260.0, gDist), 1.0, uFar) * (1.0 - gGroom);
+          vec2 g = crag(vWPos.xz, 520.0) * 0.9 + crag(vWPos.xz + 31.0, 150.0) * 0.55;
+          g += crag(vWPos.xz - 17.0, 41.0) * 0.35 * (1.0 - smoothstep(700.0, 2500.0, gDist));
+          vec3 mN = normalize(wn - vec3(g.x, 0.0, g.y) * cragW * (0.55 + 0.35 * uFar));
+
+          // rock where the (relief-perturbed) ground is too steep to hold snow; the distant ranges
+          // hold snow a little steeper (wind-packed faces), groomed runs are never rock
+          float mslope = 1.0 - mN.y;
+          // rock ribs stay bare, gullies and couloirs between them fill with snow
+          float rib = texture2D(uCrag, vWPos.xz / 150.0 + 0.21).b - 0.45;
+          float rockT = mslope + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.07 - uFreshSnow * 0.06 - uFar * 0.09
+                      + rib * cragW * 0.35;
           gRock = smoothstep(0.30, 0.40, rockT) * (1.0 - gGroom);
 
           // snow albedo: cool white with subtle large-scale variation (wind crust / drifts)
@@ -117,16 +210,31 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
           // slightly warmer/whiter groomed snow
           snow = mix(snow, vec3(0.93, 0.95, 0.975), gGroom * 0.8);
 
-          // triplanar-ish rock (xz-aligned walls)
-          vec3 an = abs(wn);
-          vec2 ruv = (an.x > an.z ? vWPos.zy : vWPos.xy) * 0.11;
-          vec3 rockCol = texture2D(uRock, ruv).rgb * vec3(0.85, 0.83, 0.82);
-          rockCol = mix(rockCol, texture2D(uRock, vWPos.xz * 0.05).rgb, 0.3);
-          // alpine granite: cool grey (the scanned riverbed rock is warmer)
-          rockCol = mix(rockCol, vec3(dot(rockCol, vec3(0.3, 0.55, 0.15))), 0.62) * vec3(0.93, 0.96, 1.02);
-          // snow dusting on the rock
-          float dust = smoothstep(0.55, 0.85, texture2D(uRock, ruv * 1.7).r + wn.y * 0.6 - 0.25);
-          rockCol = mix(rockCol, snow, dust * 0.65);
+          // triplanar rock: layered cliff rock on the walls, riverbed rock on ledges, two scales each
+          vec3 tw = pow(abs(mN), vec3(4.0));
+          tw /= tw.x + tw.y + tw.z;
+          vec3 P = vWPos;
+          vec3 cliffA = texture2D(uCliff, P.zy * 0.06).rgb * tw.x + texture2D(uCliff, P.xy * 0.06).rgb * tw.z
+                      + texture2D(uRock, P.xz * 0.07).rgb * tw.y;
+          // the large scale uses the unlayered rock: tiled cliff strata would read as contour lines
+          vec3 cliffB = texture2D(uRock, P.zy * 0.011 + 0.3).rgb * tw.x + texture2D(uRock, P.xy * 0.011 + 0.6).rgb * tw.z
+                      + texture2D(uRock, P.xz * 0.016).rgb * tw.y;
+          vec3 rockCol = mix(cliffA, cliffB, mix(0.4, 0.92, smoothstep(120.0, 700.0, gDist)));
+          // alpine limestone / gneiss: mostly grey with a faint warm cast, lighter than the scans
+          float rl = dot(rockCol, vec3(0.3, 0.55, 0.15));
+          rockCol = mix(vec3(rl), rockCol, 0.14) * vec3(0.99, 1.0, 1.02);
+          rockCol = rockCol * 1.25 + 0.03;
+          // strata and large tonal patches (sunlit buttresses vs. darker wet streaks)
+          // (fine strata fade out before they would alias into stripes)
+          float strataFine = tNoise(vec2(vWPos.y * 0.09 + n3 * 4.0, n1 * 2.0)) - 0.5;
+          float strataBig = tNoise(vec2(vWPos.y * 0.013 + dot(vWPos.xz, vec2(0.0031, -0.0022)) + n3 * 2.5, n1 * 3.0)) - 0.5;
+          float patchN = tNoise(vWPos.xz * 0.004 + vWPos.y * 0.002);
+          rockCol *= 0.93 + 0.22 * strataFine * (1.0 - smoothstep(150.0, 700.0, gDist)) + 0.08 * strataBig + 0.24 * (patchN - 0.5);
+          // snow caught on ledges and in cracks: wherever the detailed surface turns upwards
+          float ledge = smoothstep(0.62, 0.86, mN.y + (cliffA.r - 0.35) * 0.9 + (n2 - 0.5) * 0.25 + uFreshSnow * 0.1);
+          float dust = max(ledge, smoothstep(0.55, 0.85, texture2D(uRock, P.xz * 0.19).r + wn.y * 0.6 - 0.25) * 0.7);
+          rockCol = mix(rockCol, snow * 0.97, dust * 0.85);
+          gPN = mN;
 
           vec3 albedo = mix(snow, rockCol, gRock);
 
@@ -158,7 +266,7 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
           float groomVis = gGroom * (1.0 - uFreshSnow * 0.7);
           gDetailN.xy += across * cord * 0.22 * groomVis;
           diffuseColor.rgb *= 1.0 - 0.025 * cord * groomVis;
-          gRough = mix(mix(0.86, 0.74, gGroom), 0.92, gRock);
+          gRough = mix(mix(0.86, 0.74, gGroom), 0.9, gRock);
           gRough = mix(gRough, 0.95, forestFar);
         }`,
       )
@@ -169,15 +277,17 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
       .replace(
         '#include <normal_fragment_maps>',
         `{
-          // perturb the world normal with snow / rock detail, then move to view space
-          vec3 wn = normalize(vWNormal);
+          // perturb the (crag-relief) world normal with snow / rock detail, then move to view space
+          vec3 wn = gPN;
           vec3 Tr = vec3(1.0, 0.0, 0.0) - wn * wn.x;
           vec3 T = dot(Tr, Tr) > 1e-6 ? normalize(Tr) : vec3(0.0, 0.0, 1.0);
           vec3 B = normalize(cross(T, wn));
           vec3 an = abs(wn);
-          vec2 ruv = (an.x > an.z ? vWPos.zy : vWPos.xy) * 0.11;
-          vec3 rn = texture2D(uRockN, ruv).xyz * 2.0 - 1.0;
-          vec2 pert = mix(gDetailN.xy, rn.xy * 1.4, gRock);
+          vec3 rn;
+          if (an.y > max(an.x, an.z)) rn = texture2D(uRockN, vWPos.xz * 0.07).xyz * 2.0 - 1.0;
+          else rn = texture2D(uCliffN, (an.x > an.z ? vWPos.zy : vWPos.xy) * 0.06).xyz * 2.0 - 1.0;
+          float rfade = 1.0 - 0.6 * smoothstep(150.0, 900.0, gDist);
+          vec2 pert = mix(gDetailN.xy, rn.xy * 1.5 * rfade, gRock);
           vec3 pn = normalize(wn + T * pert.x * 0.35 + B * pert.y * 0.35);
           normal = normalize((viewMatrix * vec4(pn, 0.0)).xyz);
         }`,
@@ -201,6 +311,20 @@ export function createTerrainMaterial(surface: THREE.Texture, opts: { flatten?: 
         }`,
       )
   }
-  mat.customProgramCacheKey = () => 'alpine-terrain-v3'
+  mat.customProgramCacheKey = () => 'alpine-terrain-v4'
   return { material: mat, uniforms }
+}
+
+/** One terrain material shared by the LOD terrain and the built features (kickers, drops). */
+let shared: { surface: THREE.Texture; mat: ReturnType<typeof createTerrainMaterial>; users: number } | null = null
+export function acquireTerrainMaterial(surface: THREE.Texture) {
+  if (!shared || shared.surface !== surface) shared = { surface, mat: createTerrainMaterial(surface), users: 0 }
+  shared.users++
+  return shared.mat
+}
+export function releaseTerrainMaterial(m: ReturnType<typeof createTerrainMaterial>) {
+  if (shared && shared.mat === m && --shared.users <= 0) {
+    m.material.dispose()
+    shared = null
+  }
 }

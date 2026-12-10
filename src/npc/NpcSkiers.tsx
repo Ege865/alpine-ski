@@ -85,7 +85,8 @@ export function NpcSkiers() {
   const group = useRef<THREE.Group>(null)
 
   const sim = useMemo(() => {
-    const tracks: Track[] = PISTES.map((piste) => {
+    // the snowpark run (kickers) is left to the player: NPCs only cruise the other pistes
+    const tracks: Track[] = PISTES.filter((p) => p.id !== 10).map((piste) => {
       const pts = resample(piste.points, 4)
       const cum = [0]
       for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]))
